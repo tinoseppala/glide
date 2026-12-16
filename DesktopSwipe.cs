@@ -49,6 +49,8 @@ class SwipeApp : ApplicationContext
     bool downShowsDesktop = true;
     bool maximizedSpaces = true; // maximized windows get their own desktop
     SpaceManager spaces;
+    HotCorners hotCorners;
+    DesktopJump jump;
 
     // Gesture state
     enum Axis { None, Horizontal, Vertical }
@@ -91,6 +93,9 @@ class SwipeApp : ApplicationContext
         miSpaces = new MenuItem("Maximized windows get their own desktop", delegate { maximizedSpaces = !maximizedSpaces; spaces.Enabled = maximizedSpaces; SaveSettings(); RefreshUi(); });
         miStartup = new MenuItem("Start with Windows", delegate { SetStartup(!IsStartup()); RefreshUi(); });
 
+        hotCorners = new HotCorners();
+        jump = new DesktopJump(invoker);
+
         var menu = new ContextMenu(new[]
         {
             miEnabled,
@@ -99,6 +104,9 @@ class SwipeApp : ApplicationContext
             miInvert,
             miDown,
             miSpaces,
+            new MenuItem("-"),
+            hotCorners.BuildMenu(),
+            jump.BuildMenu(),
             new MenuItem("-"),
             miStartup,
             new MenuItem("Exit", delegate { ExitThread(); }),
@@ -120,6 +128,7 @@ class SwipeApp : ApplicationContext
     {
         if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
         spaces.Dispose(); // put every window back on its own desktop
+        jump.Dispose();
         tray.Visible = false;
         tray.Dispose();
         base.ExitThreadCore();
@@ -153,7 +162,7 @@ class SwipeApp : ApplicationContext
                 return (IntPtr)1;
 
             case Native.WM_MOUSEMOVE:
-                if (!pressed) break;
+                if (!pressed) { if (enabled) hotCorners.OnMouseMove(info.pt); break; }
                 // The cursor moves freely; measure total travel from where the button went down.
                 accX = info.pt.X - anchor.X;
                 accY = info.pt.Y - anchor.Y;
@@ -323,7 +332,7 @@ class SwipeApp : ApplicationContext
 
 static class Native
 {
-    public const int WH_MOUSE_LL = 14;
+    public const int WH_MOUSE_LL = 14, WH_KEYBOARD_LL = 13;
     public const int WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_RBUTTONDOWN = 0x0204;
     public const int WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208;
     public const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
@@ -332,6 +341,25 @@ static class Native
     public const ushort VK_TAB = 0x09, VK_LEFT = 0x25, VK_RIGHT = 0x27, VK_D = 0x44, VK_LWIN = 0x5B, VK_LCONTROL = 0xA2;
 
     public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+    public delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc fn, IntPtr hMod, uint threadId);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] public static extern bool LockWorkStation();
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+    [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFO mi);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder sb, int max);
 
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
 

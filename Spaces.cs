@@ -34,7 +34,8 @@ class VirtualDesktops
 
     // vtable slots of IVirtualDesktopManagerInternal (24H2 layout, each one verified on 26300)
     const int MgrCount = 3, MgrMoveView = 4, MgrCurrent = 6, MgrSwitch = 9, MgrSwitchCarry = 10,
-              MgrCreate = 11, MgrMoveDesktop = 12, MgrRemove = 13, MgrFind = 14, MgrSetName = 16;
+              MgrCreate = 11, MgrMoveDesktop = 12, MgrRemove = 13, MgrFind = 14, MgrSetName = 16,
+              MgrSwitchAnimated = 22;
 
     IntPtr mgr, coll, pub;
 
@@ -128,6 +129,7 @@ class VirtualDesktops
 
     public bool MoveDesktop(Guid id, int index) { return With(id, d => Fn<PtrInt>(mgr, MgrMoveDesktop)(mgr, d, index)); }
     public bool Switch(Guid id) { return With(id, d => Fn<OnePtr>(mgr, MgrSwitch)(mgr, d)); }
+    public bool SwitchAnimated(Guid id) { return With(id, d => Fn<OnePtr>(mgr, MgrSwitchAnimated)(mgr, d)); }
     /// Switches desktop taking the foreground window along, so it stays on screen during the slide.
     public bool SwitchCarry(Guid id) { return With(id, d => Fn<OnePtr>(mgr, MgrSwitchCarry)(mgr, d)); }
 
