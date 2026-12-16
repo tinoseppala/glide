@@ -60,6 +60,8 @@ class GlideApp : ApplicationContext
     int threshold = 80;        // px of mouse travel per desktop switch
     bool downShowsDesktop = true;
     bool maximizedSpaces = true; // maximized windows get their own desktop
+    bool instantSwitch = false;  // skip Windows' slide animation when switching desktops
+    readonly VirtualDesktops vd = new VirtualDesktops(); // UI thread only
     SpaceManager spaces;
     HotCorners hotCorners;
     DesktopJump jump;
@@ -80,7 +82,7 @@ class GlideApp : ApplicationContext
     Thread inputThread;
     readonly NotifyIcon tray;
     Icon iconOn, iconOff;
-    MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces;
+    MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces, miInstant;
     MenuItem[] miSens;
 
     public GlideApp()
@@ -110,6 +112,8 @@ class GlideApp : ApplicationContext
 
         hotCorners = new HotCorners();
         jump = new DesktopJump(invoker);
+        jump.Instant = instantSwitch;
+        miInstant = new MenuItem("Instant switching (no slide animation)", delegate { instantSwitch = !instantSwitch; jump.Instant = instantSwitch; SaveSettings(); RefreshUi(); });
 
         var menu = new ContextMenu(new[]
         {
@@ -125,6 +129,7 @@ class GlideApp : ApplicationContext
             new MenuItem("Desktops", new[]
             {
                 miSpaces,
+                miInstant,
                 jump.BuildMenu(),
             }),
             hotCorners.BuildMenu(),
@@ -260,7 +265,10 @@ class GlideApp : ApplicationContext
                 // "Natural" like a trackpad: drag left -> content moves left -> go to the desktop on the right.
                 bool goRight = (accX < 0) != invert;
                 gestureFired = true;
-                inputInvoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LCONTROL, Native.VK_LWIN, goRight ? Native.VK_RIGHT : Native.VK_LEFT)));
+                if (instantSwitch)
+                    invoker.BeginInvoke((Action)(() => SwitchInstant(goRight ? 1 : -1))); // talks to Explorer: UI thread
+                else
+                    inputInvoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LCONTROL, Native.VK_LWIN, goRight ? Native.VK_RIGHT : Native.VK_LEFT)));
             }
         }
         else
@@ -277,6 +285,24 @@ class GlideApp : ApplicationContext
                     inputInvoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LWIN, Native.VK_D)));
             }
         }
+    }
+
+    /// Switches to the neighbouring desktop without the slide animation (about 8 ms instead of ~330 ms).
+    void SwitchInstant(int direction)
+    {
+        if (vd.Ensure())
+        {
+            var order = VirtualDesktops.Order();
+            int i = order.IndexOf(vd.CurrentId());
+            if (i >= 0)
+            {
+                int j = i + direction;
+                if (j >= 0 && j < order.Count && vd.Switch(order[j])) return;
+                if (j < 0 || j >= order.Count) return; // already at the first/last desktop
+            }
+        }
+        // Undocumented interface unavailable: fall back to the normal shortcut.
+        SendCombo(Native.VK_LCONTROL, Native.VK_LWIN, direction > 0 ? Native.VK_RIGHT : Native.VK_LEFT);
     }
 
     // ---------------------------------------------------------------- input injection
@@ -325,6 +351,7 @@ class GlideApp : ApplicationContext
         miInvert.Checked = invert;
         miDown.Checked = downShowsDesktop;
         miSpaces.Checked = maximizedSpaces;
+        miInstant.Checked = instantSwitch;
         miSens[0].Checked = threshold == 40;
         miSens[1].Checked = threshold == 80;
         miSens[2].Checked = threshold == 140;
@@ -344,6 +371,7 @@ class GlideApp : ApplicationContext
             threshold = Math.Max(10, (int)k.GetValue("Threshold", 80));
             downShowsDesktop = (int)k.GetValue("DownShowsDesktop", 1) != 0;
             maximizedSpaces = (int)k.GetValue("MaximizedSpaces", 1) != 0;
+            instantSwitch = (int)k.GetValue("InstantSwitch", 0) != 0;
         }
     }
 
@@ -356,6 +384,7 @@ class GlideApp : ApplicationContext
             k.SetValue("Threshold", threshold, RegistryValueKind.DWord);
             k.SetValue("DownShowsDesktop", downShowsDesktop ? 1 : 0, RegistryValueKind.DWord);
             k.SetValue("MaximizedSpaces", maximizedSpaces ? 1 : 0, RegistryValueKind.DWord);
+            k.SetValue("InstantSwitch", instantSwitch ? 1 : 0, RegistryValueKind.DWord);
         }
     }
 

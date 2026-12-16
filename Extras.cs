@@ -202,6 +202,7 @@ class DesktopJump : IDisposable
     readonly HashSet<uint> swallowed = new HashSet<uint>(); // number keys whose key-up we must eat too
     readonly MenuItem[] items = new MenuItem[3];
     Mode mode = Mode.Ctrl;
+    public bool Instant; // switch without the slide animation
 
     public DesktopJump(Control invoker)
     {
@@ -292,6 +293,6 @@ class DesktopJump : IDisposable
         if (n > order.Count || !vd.Ensure()) return;
         Guid target = order[n - 1];
         if (vd.CurrentId() == target) return;
-        if (!vd.SwitchAnimated(target)) vd.Switch(target);
+        if (Instant || !vd.SwitchAnimated(target)) vd.Switch(target);
     }
 }
