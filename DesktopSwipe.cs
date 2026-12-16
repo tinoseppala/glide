@@ -47,6 +47,8 @@ class SwipeApp : ApplicationContext
     bool invert = false;
     int threshold = 80;        // px of mouse travel per desktop switch
     bool downShowsDesktop = true;
+    bool maximizedSpaces = true; // maximized windows get their own desktop
+    SpaceManager spaces;
 
     // Gesture state
     enum Axis { None, Horizontal, Vertical }
@@ -62,7 +64,7 @@ class SwipeApp : ApplicationContext
     readonly Control invoker;
     readonly NotifyIcon tray;
     readonly Icon iconOn, iconOff;
-    MenuItem miEnabled, miInvert, miDown, miStartup;
+    MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces;
     MenuItem[] miSens;
 
     public SwipeApp()
@@ -86,6 +88,7 @@ class SwipeApp : ApplicationContext
             new MenuItem("Low (140 px)", delegate { threshold = 140; SaveSettings(); RefreshUi(); }),
         };
         foreach (var m in miSens) m.RadioCheck = true;
+        miSpaces = new MenuItem("Maximized windows get their own desktop", delegate { maximizedSpaces = !maximizedSpaces; spaces.Enabled = maximizedSpaces; SaveSettings(); RefreshUi(); });
         miStartup = new MenuItem("Start with Windows", delegate { SetStartup(!IsStartup()); RefreshUi(); });
 
         var menu = new ContextMenu(new[]
@@ -95,6 +98,7 @@ class SwipeApp : ApplicationContext
             new MenuItem("Sensitivity", miSens),
             miInvert,
             miDown,
+            miSpaces,
             new MenuItem("-"),
             miStartup,
             new MenuItem("Exit", delegate { ExitThread(); }),
@@ -103,6 +107,8 @@ class SwipeApp : ApplicationContext
         tray = new NotifyIcon { ContextMenu = menu, Visible = true };
         tray.DoubleClick += delegate { enabled = !enabled; SaveSettings(); RefreshUi(); };
         RefreshUi();
+
+        spaces = new SpaceManager(maximizedSpaces);
 
         hookProc = HookCallback;
         hook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, Native.GetModuleHandle(null), 0);
@@ -113,6 +119,7 @@ class SwipeApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+        spaces.Dispose(); // put every window back on its own desktop
         tray.Visible = false;
         tray.Dispose();
         base.ExitThreadCore();
@@ -200,7 +207,7 @@ class SwipeApp : ApplicationContext
 
     // ---------------------------------------------------------------- input injection
 
-    static void SendCombo(params ushort[] keys)
+    internal static void SendCombo(params ushort[] keys)
     {
         var inputs = new Native.INPUT[keys.Length * 2];
         for (int i = 0; i < keys.Length; i++)
@@ -243,6 +250,7 @@ class SwipeApp : ApplicationContext
         miEnabled.Checked = enabled;
         miInvert.Checked = invert;
         miDown.Checked = downShowsDesktop;
+        miSpaces.Checked = maximizedSpaces;
         miSens[0].Checked = threshold == 40;
         miSens[1].Checked = threshold == 80;
         miSens[2].Checked = threshold == 140;
@@ -261,6 +269,7 @@ class SwipeApp : ApplicationContext
             invert = (int)k.GetValue("Invert", 0) != 0;
             threshold = Math.Max(10, (int)k.GetValue("Threshold", 80));
             downShowsDesktop = (int)k.GetValue("DownShowsDesktop", 1) != 0;
+            maximizedSpaces = (int)k.GetValue("MaximizedSpaces", 1) != 0;
         }
     }
 
@@ -272,6 +281,7 @@ class SwipeApp : ApplicationContext
             k.SetValue("Invert", invert ? 1 : 0, RegistryValueKind.DWord);
             k.SetValue("Threshold", threshold, RegistryValueKind.DWord);
             k.SetValue("DownShowsDesktop", downShowsDesktop ? 1 : 0, RegistryValueKind.DWord);
+            k.SetValue("MaximizedSpaces", maximizedSpaces ? 1 : 0, RegistryValueKind.DWord);
         }
     }
 
