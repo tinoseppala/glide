@@ -34,7 +34,7 @@ class VirtualDesktops
 
     // vtable slots of IVirtualDesktopManagerInternal (24H2 layout, each one verified on 26300)
     const int MgrCount = 3, MgrMoveView = 4, MgrCurrent = 6, MgrSwitch = 9, MgrSwitchCarry = 10,
-              MgrCreate = 11, MgrMoveDesktop = 12, MgrRemove = 13, MgrFind = 14, MgrSetName = 16,
+              MgrCreate = 11, MgrRemove = 13, MgrFind = 14, MgrSetName = 16,
               MgrSwitchAnimated = 22;
 
     IntPtr mgr, coll, pub;
@@ -45,7 +45,6 @@ class VirtualDesktops
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetGuid(IntPtr self, out Guid v);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int PtrPtr(IntPtr self, IntPtr a, IntPtr b);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int OnePtr(IntPtr self, IntPtr a);
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int PtrInt(IntPtr self, IntPtr a, int b);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FindFn(IntPtr self, ref Guid id, out IntPtr d);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int HwndPtr(IntPtr self, IntPtr hwnd, out IntPtr v);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int HwndGuid(IntPtr self, IntPtr hwnd, out Guid v);
@@ -127,7 +126,6 @@ class VirtualDesktops
         try { return IdOf(d); } finally { Marshal.Release(d); }
     }
 
-    public bool MoveDesktop(Guid id, int index) { return With(id, d => Fn<PtrInt>(mgr, MgrMoveDesktop)(mgr, d, index)); }
     public bool Switch(Guid id) { return With(id, d => Fn<OnePtr>(mgr, MgrSwitch)(mgr, d)); }
     public bool SwitchAnimated(Guid id) { return With(id, d => Fn<OnePtr>(mgr, MgrSwitchAnimated)(mgr, d)); }
     /// Switches desktop taking the foreground window along, so it stays on screen during the slide.
@@ -207,7 +205,7 @@ class SpaceManager : IDisposable
     readonly Dictionary<IntPtr, DateTime> firstSeen = new Dictionary<IntPtr, DateTime>();
     readonly HashSet<IntPtr> pending = new HashSet<IntPtr>();
     readonly Timer debounce = new Timer { Interval = 150 };
-    readonly Native2.WinEventProc proc;
+    readonly Native.WinEventProc proc;
     readonly IntPtr hookObj, hookMin;
     readonly uint myPid = (uint)Process.GetCurrentProcess().Id;
     bool enabled;
@@ -221,8 +219,8 @@ class SpaceManager : IDisposable
 
         debounce.Tick += delegate { debounce.Stop(); ProcessPending(); };
         proc = OnWinEvent;
-        hookObj = Native2.SetWinEventHook(Native2.EVENT_OBJECT_DESTROY, Native2.EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, proc, 0, 0, Native2.WINEVENT_OUTOFCONTEXT);
-        hookMin = Native2.SetWinEventHook(Native2.EVENT_SYSTEM_MINIMIZESTART, Native2.EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, proc, 0, 0, Native2.WINEVENT_OUTOFCONTEXT);
+        hookObj = Native.SetWinEventHook(Native.EVENT_OBJECT_DESTROY, Native.EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
+        hookMin = Native.SetWinEventHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
     }
 
     public bool Enabled
@@ -238,8 +236,8 @@ class SpaceManager : IDisposable
 
     public void Dispose()
     {
-        Native2.UnhookWinEvent(hookObj);
-        Native2.UnhookWinEvent(hookMin);
+        Native.UnhookWinEvent(hookObj);
+        Native.UnhookWinEvent(hookMin);
         debounce.Dispose();
         ReturnAll();
         vd.Reset();
@@ -248,11 +246,11 @@ class SpaceManager : IDisposable
     /// Records current window states; windows already maximized now are left where they are.
     void Snapshot()
     {
-        Native2.EnumWindows((h, l) =>
+        Native.EnumWindows((h, l) =>
         {
-            if (Native2.IsWindowVisible(h))
+            if (Native.IsWindowVisible(h))
             {
-                zoomed[h] = Native2.IsZoomed(h);
+                zoomed[h] = Native.IsZoomed(h);
                 if (!firstSeen.ContainsKey(h)) firstSeen[h] = DateTime.MinValue;
             }
             return true;
@@ -265,18 +263,18 @@ class SpaceManager : IDisposable
     {
         if (hwnd == IntPtr.Zero || idObject != 0 || idChild != 0) return;
         bool tracked = entries.ContainsKey(hwnd);
-        if (ev == Native2.EVENT_OBJECT_DESTROY || ev == Native2.EVENT_OBJECT_HIDE)
+        if (ev == Native.EVENT_OBJECT_DESTROY || ev == Native.EVENT_OBJECT_HIDE)
         {
             if (tracked) Queue(hwnd);
-            else if (ev == Native2.EVENT_OBJECT_DESTROY) { zoomed.Remove(hwnd); firstSeen.Remove(hwnd); }
+            else if (ev == Native.EVENT_OBJECT_DESTROY) { zoomed.Remove(hwnd); firstSeen.Remove(hwnd); }
             return;
         }
-        if (ev != Native2.EVENT_OBJECT_LOCATIONCHANGE && ev != Native2.EVENT_OBJECT_SHOW &&
-            ev != Native2.EVENT_SYSTEM_MINIMIZESTART && ev != Native2.EVENT_SYSTEM_MINIMIZEEND) return;
+        if (ev != Native.EVENT_OBJECT_LOCATIONCHANGE && ev != Native.EVENT_OBJECT_SHOW &&
+            ev != Native.EVENT_SYSTEM_MINIMIZESTART && ev != Native.EVENT_SYSTEM_MINIMIZEEND) return;
         if (!firstSeen.ContainsKey(hwnd)) firstSeen[hwnd] = DateTime.UtcNow;
         if (!enabled && !tracked) return;
 
-        bool z = Native2.IsZoomed(hwnd);
+        bool z = Native.IsZoomed(hwnd);
         bool prev;
         zoomed.TryGetValue(hwnd, out prev);
         if (z != prev || (tracked && !z)) Queue(hwnd);
@@ -307,8 +305,8 @@ class SpaceManager : IDisposable
 
     void HandleWindow(IntPtr hwnd)
     {
-        bool alive = Native2.IsWindow(hwnd) && Native2.IsWindowVisible(hwnd);
-        bool z = alive && Native2.IsZoomed(hwnd);
+        bool alive = Native.IsWindow(hwnd) && Native.IsWindowVisible(hwnd);
+        bool z = alive && Native.IsZoomed(hwnd);
         bool prev;
         zoomed.TryGetValue(hwnd, out prev);
         if (alive) zoomed[hwnd] = z; else zoomed.Remove(hwnd);
@@ -357,7 +355,7 @@ class SpaceManager : IDisposable
         if (!switched) vd.Switch(ownId);
 
         uint pid;
-        Native2.GetWindowThreadProcessId(hwnd, out pid);
+        Native.GetWindowThreadProcessId(hwnd, out pid);
         entries[hwnd] = new Entry { Hwnd = hwnd, Pid = pid, HomeId = homeId, OwnId = ownId };
         SaveState();
     }
@@ -380,8 +378,8 @@ class SpaceManager : IDisposable
         }
         if (homeId == Guid.Empty) return;
 
-        bool exists = Native2.IsWindow(e.Hwnd);
-        bool showing = exists && Native2.IsWindowVisible(e.Hwnd) && !Native2.IsIconic(e.Hwnd);
+        bool exists = Native.IsWindow(e.Hwnd);
+        bool showing = exists && Native.IsWindowVisible(e.Hwnd) && !Native.IsIconic(e.Hwnd);
         bool onOwn = vd.CurrentId() == e.OwnId;
 
         if (onOwn)
@@ -409,7 +407,7 @@ class SpaceManager : IDisposable
     {
         if (!vd.Ensure() || !VirtualDesktops.Order().Contains(own)) return;
         // Make sure the window really left (in case the carry didn't take it along).
-        if (Native2.IsWindow(hwnd) && vd.WindowDesktop(hwnd) == own) vd.MoveWindow(hwnd, home);
+        if (Native.IsWindow(hwnd) && vd.WindowDesktop(hwnd) == own) vd.MoveWindow(hwnd, home);
         Guid cur = vd.CurrentId();
         vd.Remove(own, cur != own && cur != Guid.Empty ? cur : home);
     }
@@ -460,9 +458,9 @@ class SpaceManager : IDisposable
                         OwnId = new Guid(parts[2]),
                     };
                     uint pid;
-                    Native2.GetWindowThreadProcessId(e.Hwnd, out pid);
-                    bool same = Native2.IsWindow(e.Hwnd) && pid == e.Pid;
-                    if (same && Native2.IsZoomed(e.Hwnd)) entries[e.Hwnd] = e;
+                    Native.GetWindowThreadProcessId(e.Hwnd, out pid);
+                    bool same = Native.IsWindow(e.Hwnd) && pid == e.Pid;
+                    if (same && Native.IsZoomed(e.Hwnd)) entries[e.Hwnd] = e;
                     else stale.Add(e);
                 }
             }
@@ -472,8 +470,8 @@ class SpaceManager : IDisposable
         foreach (var e in stale)
         {
             uint pid;
-            Native2.GetWindowThreadProcessId(e.Hwnd, out pid);
-            if (!Native2.IsWindow(e.Hwnd) || pid != e.Pid) e.Hwnd = IntPtr.Zero;
+            Native.GetWindowThreadProcessId(e.Hwnd, out pid);
+            if (!Native.IsWindow(e.Hwnd) || pid != e.Pid) e.Hwnd = IntPtr.Zero;
             try { Return(e, false); } catch { }
         }
         SaveState();
@@ -483,18 +481,18 @@ class SpaceManager : IDisposable
 
     bool Eligible(IntPtr hwnd)
     {
-        if (Native2.GetAncestor(hwnd, 2 /* GA_ROOT */) != hwnd) return false;
-        if (!Native2.IsWindowVisible(hwnd)) return false;
-        if (Native2.GetWindow(hwnd, 4 /* GW_OWNER */) != IntPtr.Zero) return false;
-        int ex = Native2.GetWindowLong(hwnd, -20);
+        if (Native.GetAncestor(hwnd, 2 /* GA_ROOT */) != hwnd) return false;
+        if (!Native.IsWindowVisible(hwnd)) return false;
+        if (Native.GetWindow(hwnd, 4 /* GW_OWNER */) != IntPtr.Zero) return false;
+        int ex = Native.GetWindowLong(hwnd, -20);
         if ((ex & 0x80 /* WS_EX_TOOLWINDOW */) != 0) return false;
         int cloaked;
-        if (Native2.DwmGetWindowAttribute(hwnd, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0) return false;
+        if (Native.DwmGetWindowAttribute(hwnd, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0) return false;
         uint pid;
-        Native2.GetWindowThreadProcessId(hwnd, out pid);
+        Native.GetWindowThreadProcessId(hwnd, out pid);
         if (pid == myPid) return false;
         var cls = new StringBuilder(256);
-        Native2.GetClassName(hwnd, cls, cls.Capacity);
+        Native.GetClassName(hwnd, cls, cls.Capacity);
         switch (cls.ToString())
         {
             case "Shell_TrayWnd": case "Shell_SecondaryTrayWnd": case "Progman": case "WorkerW":
@@ -505,12 +503,12 @@ class SpaceManager : IDisposable
 
     static bool MakeForeground(IntPtr hwnd)
     {
-        if (Native2.GetForegroundWindow() == hwnd) return true;
+        if (Native.GetForegroundWindow() == hwnd) return true;
         // Windows only lets the process that sent the last input change focus: tap an unused key (F24).
-        Native2.keybd_event(0x87, 0, 0, UIntPtr.Zero);
-        Native2.keybd_event(0x87, 0, 2, UIntPtr.Zero);
-        Native2.SetForegroundWindow(hwnd);
-        return Native2.GetForegroundWindow() == hwnd;
+        Native.keybd_event(0x87, 0, 0, UIntPtr.Zero);
+        Native.keybd_event(0x87, 0, 2, UIntPtr.Zero);
+        Native.SetForegroundWindow(hwnd);
+        return Native.GetForegroundWindow() == hwnd;
     }
 
     static string AppName(IntPtr hwnd)
@@ -518,7 +516,7 @@ class SpaceManager : IDisposable
         try
         {
             uint pid;
-            Native2.GetWindowThreadProcessId(hwnd, out pid);
+            Native.GetWindowThreadProcessId(hwnd, out pid);
             var p = Process.GetProcessById((int)pid);
             string name = p.MainModule.FileVersionInfo.FileDescription;
             if (!string.IsNullOrEmpty(name)) return name;
@@ -527,7 +525,7 @@ class SpaceManager : IDisposable
         catch
         {
             var sb = new StringBuilder(256);
-            Native2.GetWindowText(hwnd, sb, sb.Capacity);
+            Native.GetWindowText(hwnd, sb, sb.Capacity);
             return sb.ToString();
         }
     }
@@ -540,7 +538,7 @@ class SpaceManager : IDisposable
     }
 }
 
-static class Native2
+static partial class Native
 {
     public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016, EVENT_SYSTEM_MINIMIZEEND = 0x0017;
     public const uint EVENT_OBJECT_DESTROY = 0x8001, EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_HIDE = 0x8003;
@@ -561,10 +559,8 @@ static class Native2
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
 }

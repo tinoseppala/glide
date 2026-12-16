@@ -1,6 +1,5 @@
 // Glide's logo, drawn in code so it stays sharp at every size.
-// A line-style screen with a window gliding into it, speed lines behind the window, and a faded
-// second screen behind it for the workspace you're leaving.
+// A line-style screen (the workspace) gliding to the right, with speed lines trailing behind it.
 //   Render(...)      app icon: white symbol on a coloured tile (exe, README)
 //   RenderTray(...)  symbol only, white (or dark for a light taskbar), dimmed when paused
 
@@ -31,7 +30,7 @@ static class GlideIcon
             using (var brush = new LinearGradientBrush(tile, Color.FromArgb(40, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
                 g.FillPath(brush, path);
 
-            DrawSymbol(g, s * 0.16f, s * 0.15f, s * 0.68f, Color.White, size);
+            DrawSymbol(g, s * 0.16f, s * 0.15f, s * 0.68f, Color.White);
         }
         return bmp;
     }
@@ -45,7 +44,7 @@ static class GlideIcon
             Setup(g);
             Color c = TaskbarIsLight() ? Color.FromArgb(0x1C, 0x1C, 0x1C) : Color.White;
             if (!enabled) c = Color.FromArgb(110, c);
-            DrawSymbol(g, 0, 0, size, c, size);
+            DrawSymbol(g, 0, 0, size, c);
         }
         return bmp;
     }
@@ -56,9 +55,9 @@ static class GlideIcon
             return Icon.FromHandle(bmp.GetHicon());
     }
 
-    static void DrawSymbol(Graphics g, float x0, float y0, float s, Color col, int pixelSize)
+    static void DrawSymbol(Graphics g, float x0, float y0, float s, Color col)
     {
-        bool tiny = pixelSize * (s / pixelSize) < 22; // symbol drawn smaller than ~22 px
+        bool tiny = s < 22; // at tray sizes: thicker lines, fewer details
         float stroke = Math.Max(tiny ? 1.6f : 1.2f, s * (tiny ? 0.10f : 0.075f));
 
         Func<float, float, float, float, RectangleF> R = (x, y, w, h) => new RectangleF(x0 + x * s, y0 + y * s, w * s, h * s);
@@ -112,10 +111,6 @@ static class GlideIcon
         g.Clear(Color.Transparent);
     }
 
-    static RectangleF Inflate(RectangleF r, float d)
-    {
-        return new RectangleF(r.X - d, r.Y - d, r.Width + 2 * d, r.Height + 2 * d);
-    }
 
     static GraphicsPath Rounded(RectangleF r, float radius)
     {

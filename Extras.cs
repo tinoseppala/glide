@@ -176,7 +176,7 @@ class HotCorners
         // Windows' own full-screen views (Task View, etc.) belong to Explorer. Letting the corner
         // fire there is what makes it a toggle: the same corner closes Task View again.
         uint pid;
-        Native2.GetWindowThreadProcessId(fg, out pid);
+        Native.GetWindowThreadProcessId(fg, out pid);
         try { if (System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return false; }
         catch { }
         Native.RECT wr;

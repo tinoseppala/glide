@@ -28,20 +28,11 @@ static class Program
         try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
         catch { try { Native.SetProcessDPIAware(); } catch { } }
 
-        // Glide used to be called DesktopSwipe; two copies would fight over the mouse.
-        Mutex old;
-        if (Mutex.TryOpenExisting("DesktopSwipe_SingleInstance_Mutex", out old))
-        {
-            old.Dispose();
-            MessageBox.Show("DesktopSwipe (the old name of Glide) is still running.\n\nRight-click its tray icon, choose Exit, then start Glide again.", "Glide");
-            return;
-        }
 
         bool created;
         using (var mutex = new Mutex(true, "Glide_SingleInstance_Mutex", out created))
         {
             if (!created) return;
-            GlideApp.MigrateSettings();
             Application.EnableVisualStyles();
             Application.Run(new GlideApp());
         }
@@ -148,9 +139,12 @@ class GlideApp : ApplicationContext
             bool light = GlideIcon.TaskbarIsLight();
             if (light == lightTaskbar) return;
             lightTaskbar = light;
+            Icon oldOn = iconOn, oldOff = iconOff;
             iconOn = GlideIcon.CreateTrayIcon(iconSize, true);
             iconOff = GlideIcon.CreateTrayIcon(iconSize, false);
             RefreshUi();
+            Native.DestroyIcon(oldOn.Handle); // Icon.FromHandle doesn't free the handle itself
+            Native.DestroyIcon(oldOff.Handle);
         };
         RefreshUi();
 
@@ -403,45 +397,9 @@ class GlideApp : ApplicationContext
         }
     }
 
-    /// One-time move of settings, saved spaces and the autostart entry from the old DesktopSwipe name.
-    internal static void MigrateSettings()
-    {
-        try
-        {
-            using (var oldKey = Registry.CurrentUser.OpenSubKey(@"Software\DesktopSwipe"))
-            {
-                if (oldKey == null) return;
-                if (Registry.CurrentUser.OpenSubKey(RegKey) == null)
-                {
-                    using (var newKey = Registry.CurrentUser.CreateSubKey(RegKey))
-                    {
-                        foreach (var name in oldKey.GetValueNames())
-                            newKey.SetValue(name, oldKey.GetValue(name), oldKey.GetValueKind(name));
-                        using (var oldSpaces = oldKey.OpenSubKey("Spaces"))
-                            if (oldSpaces != null)
-                                using (var newSpaces = newKey.CreateSubKey("Spaces"))
-                                    foreach (var name in oldSpaces.GetValueNames())
-                                        newSpaces.SetValue(name, oldSpaces.GetValue(name));
-                    }
-                }
-            }
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\DesktopSwipe", false);
-
-            using (var run = Registry.CurrentUser.OpenSubKey(RunKey, true))
-            {
-                if (run != null && run.GetValue("DesktopSwipe") != null)
-                {
-                    run.DeleteValue("DesktopSwipe", false);
-                    run.SetValue("Glide", "\"" + Application.ExecutablePath + "\"");
-                }
-            }
-        }
-        catch { }
-    }
-
 }
 
-static class Native
+static partial class Native
 {
     public const int WH_MOUSE_LL = 14, WH_KEYBOARD_LL = 13;
     public const int WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_RBUTTONDOWN = 0x0204;
@@ -464,6 +422,7 @@ static class Native
     public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc fn, IntPtr hMod, uint threadId);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool LockWorkStation();
+    [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
