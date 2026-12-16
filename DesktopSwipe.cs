@@ -1,0 +1,353 @@
+// DesktopSwipe - hold the middle mouse button and drag to switch virtual desktops,
+// like Mac Mouse Fix's three-finger swipe on macOS.
+//
+//   Drag left / right  -> switch one desktop (fires while you drag; release to switch again)
+//   Drag up            -> Task View (Win+Tab)
+//   Drag down          -> Show desktop (Win+D)  [configurable]
+//   Click (no drag)    -> a normal middle click is passed through
+//
+// Build: run build.cmd (uses the C# compiler that ships with Windows, nothing to install).
+
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        // Must be per-monitor DPI aware, otherwise GetCursorPos and the hook's coordinates
+        // disagree on scaled displays and we'd see phantom movement.
+        try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
+        catch { try { Native.SetProcessDPIAware(); } catch { } }
+
+        bool created;
+        using (var mutex = new Mutex(true, "DesktopSwipe_SingleInstance_Mutex", out created))
+        {
+            if (!created) return;
+            Application.EnableVisualStyles();
+            Application.Run(new SwipeApp());
+        }
+    }
+}
+
+class SwipeApp : ApplicationContext
+{
+    static readonly IntPtr Marker = new IntPtr(0x53574950); // tags our own injected input ("SWIP")
+    const string RegKey = @"Software\DesktopSwipe";
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    // Settings
+    bool enabled = true;
+    bool invert = false;
+    int threshold = 80;        // px of mouse travel per desktop switch
+    bool downShowsDesktop = true;
+
+    // Gesture state
+    enum Axis { None, Horizontal, Vertical }
+    bool pressed;
+    bool gestureFired;
+    Axis axis;
+    int accX, accY;
+    Native.POINT anchor;
+    const int AxisDeadzone = 10;
+
+    readonly Native.LowLevelMouseProc hookProc; // keep a reference so the GC doesn't collect it
+    IntPtr hook = IntPtr.Zero;
+    readonly Control invoker;
+    readonly NotifyIcon tray;
+    readonly Icon iconOn, iconOff;
+    MenuItem miEnabled, miInvert, miDown, miStartup;
+    MenuItem[] miSens;
+
+    public SwipeApp()
+    {
+        LoadSettings();
+
+        invoker = new Control();
+        invoker.CreateControl();
+        var h = invoker.Handle; // force handle creation for BeginInvoke
+
+        iconOn = MakeIcon(true);
+        iconOff = MakeIcon(false);
+
+        miEnabled = new MenuItem("Enabled", delegate { enabled = !enabled; SaveSettings(); RefreshUi(); });
+        miInvert = new MenuItem("Invert direction", delegate { invert = !invert; SaveSettings(); RefreshUi(); });
+        miDown = new MenuItem("Drag down shows desktop", delegate { downShowsDesktop = !downShowsDesktop; SaveSettings(); RefreshUi(); });
+        miSens = new[]
+        {
+            new MenuItem("High (40 px)", delegate { threshold = 40; SaveSettings(); RefreshUi(); }),
+            new MenuItem("Medium (80 px)", delegate { threshold = 80; SaveSettings(); RefreshUi(); }),
+            new MenuItem("Low (140 px)", delegate { threshold = 140; SaveSettings(); RefreshUi(); }),
+        };
+        foreach (var m in miSens) m.RadioCheck = true;
+        miStartup = new MenuItem("Start with Windows", delegate { SetStartup(!IsStartup()); RefreshUi(); });
+
+        var menu = new ContextMenu(new[]
+        {
+            miEnabled,
+            new MenuItem("-"),
+            new MenuItem("Sensitivity", miSens),
+            miInvert,
+            miDown,
+            new MenuItem("-"),
+            miStartup,
+            new MenuItem("Exit", delegate { ExitThread(); }),
+        });
+
+        tray = new NotifyIcon { ContextMenu = menu, Visible = true };
+        tray.DoubleClick += delegate { enabled = !enabled; SaveSettings(); RefreshUi(); };
+        RefreshUi();
+
+        hookProc = HookCallback;
+        hook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, Native.GetModuleHandle(null), 0);
+        if (hook == IntPtr.Zero)
+            MessageBox.Show("Could not install the mouse hook (error " + Marshal.GetLastWin32Error() + ").", "DesktopSwipe");
+    }
+
+    protected override void ExitThreadCore()
+    {
+        if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+        tray.Visible = false;
+        tray.Dispose();
+        base.ExitThreadCore();
+    }
+
+    // ---------------------------------------------------------------- hook
+
+    IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode < 0) return Native.CallNextHookEx(hook, nCode, wParam, lParam);
+
+        var info = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
+        if (info.dwExtraInfo == Marker) return Native.CallNextHookEx(hook, nCode, wParam, lParam);
+
+        int msg = wParam.ToInt32();
+        switch (msg)
+        {
+            case Native.WM_MBUTTONDOWN:
+                if (!enabled) break;
+                pressed = true;
+                gestureFired = false;
+                axis = Axis.None;
+                accX = accY = 0;
+                anchor = info.pt;
+                return (IntPtr)1; // swallow; we decide later whether it was a click
+
+            case Native.WM_MBUTTONUP:
+                if (!pressed) break;
+                pressed = false;
+                if (!gestureFired) invoker.BeginInvoke((Action)SendMiddleClick);
+                return (IntPtr)1;
+
+            case Native.WM_MOUSEMOVE:
+                if (!pressed) break;
+                // The cursor moves freely; measure total travel from where the button went down.
+                accX = info.pt.X - anchor.X;
+                accY = info.pt.Y - anchor.Y;
+                ProcessDrag();
+                break; // let the move through so the cursor doesn't freeze
+
+            case Native.WM_LBUTTONDOWN:
+            case Native.WM_RBUTTONDOWN:
+                // Safety: if we ever missed a middle-up, don't leave the cursor frozen.
+                if (pressed) { pressed = false; }
+                break;
+        }
+        return Native.CallNextHookEx(hook, nCode, wParam, lParam);
+    }
+
+    void ProcessDrag()
+    {
+        if (axis == Axis.None)
+        {
+            if (Math.Abs(accX) < AxisDeadzone && Math.Abs(accY) < AxisDeadzone) return;
+            axis = Math.Abs(accX) >= Math.Abs(accY) ? Axis.Horizontal : Axis.Vertical;
+        }
+
+        if (gestureFired) return; // exactly one action per press; release to do another
+
+        if (axis == Axis.Horizontal)
+        {
+            if (Math.Abs(accX) >= threshold)
+            {
+                // "Natural" like a trackpad: drag left -> content moves left -> go to the desktop on the right.
+                bool goRight = (accX < 0) != invert;
+                gestureFired = true;
+                invoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LCONTROL, Native.VK_LWIN, goRight ? Native.VK_RIGHT : Native.VK_LEFT)));
+            }
+        }
+        else
+        {
+            if (accY <= -threshold)
+            {
+                gestureFired = true;
+                invoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LWIN, Native.VK_TAB)));
+            }
+            else if (accY >= threshold)
+            {
+                gestureFired = true;
+                if (downShowsDesktop)
+                    invoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LWIN, Native.VK_D)));
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- input injection
+
+    static void SendCombo(params ushort[] keys)
+    {
+        var inputs = new Native.INPUT[keys.Length * 2];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            inputs[i] = KeyInput(keys[i], false);
+            inputs[inputs.Length - 1 - i] = KeyInput(keys[i], true);
+        }
+        Native.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Native.INPUT)));
+    }
+
+    static Native.INPUT KeyInput(ushort vk, bool up)
+    {
+        uint flags = up ? Native.KEYEVENTF_KEYUP : 0;
+        if (vk == Native.VK_LEFT || vk == Native.VK_RIGHT || vk == Native.VK_LWIN) flags |= Native.KEYEVENTF_EXTENDEDKEY;
+        var input = new Native.INPUT { type = Native.INPUT_KEYBOARD };
+        input.u.ki = new Native.KEYBDINPUT
+        {
+            wVk = vk,
+            wScan = (ushort)Native.MapVirtualKey(vk, 0),
+            dwFlags = flags,
+            dwExtraInfo = Marker,
+        };
+        return input;
+    }
+
+    static void SendMiddleClick()
+    {
+        var inputs = new Native.INPUT[2];
+        inputs[0].type = Native.INPUT_MOUSE;
+        inputs[0].u.mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_MIDDLEDOWN, dwExtraInfo = Marker };
+        inputs[1].type = Native.INPUT_MOUSE;
+        inputs[1].u.mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_MIDDLEUP, dwExtraInfo = Marker };
+        Native.SendInput(2, inputs, Marshal.SizeOf(typeof(Native.INPUT)));
+    }
+
+    // ---------------------------------------------------------------- UI / settings
+
+    void RefreshUi()
+    {
+        miEnabled.Checked = enabled;
+        miInvert.Checked = invert;
+        miDown.Checked = downShowsDesktop;
+        miSens[0].Checked = threshold == 40;
+        miSens[1].Checked = threshold == 80;
+        miSens[2].Checked = threshold == 140;
+        miStartup.Checked = IsStartup();
+        tray.Icon = enabled ? iconOn : iconOff;
+        tray.Text = enabled ? "DesktopSwipe - middle-drag to switch desktops" : "DesktopSwipe (paused)";
+        if (!enabled) pressed = false;
+    }
+
+    void LoadSettings()
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(RegKey))
+        {
+            if (k == null) return;
+            enabled = (int)k.GetValue("Enabled", 1) != 0;
+            invert = (int)k.GetValue("Invert", 0) != 0;
+            threshold = Math.Max(10, (int)k.GetValue("Threshold", 80));
+            downShowsDesktop = (int)k.GetValue("DownShowsDesktop", 1) != 0;
+        }
+    }
+
+    void SaveSettings()
+    {
+        using (var k = Registry.CurrentUser.CreateSubKey(RegKey))
+        {
+            k.SetValue("Enabled", enabled ? 1 : 0, RegistryValueKind.DWord);
+            k.SetValue("Invert", invert ? 1 : 0, RegistryValueKind.DWord);
+            k.SetValue("Threshold", threshold, RegistryValueKind.DWord);
+            k.SetValue("DownShowsDesktop", downShowsDesktop ? 1 : 0, RegistryValueKind.DWord);
+        }
+    }
+
+    static bool IsStartup()
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+            return k != null && k.GetValue("DesktopSwipe") != null;
+    }
+
+    static void SetStartup(bool on)
+    {
+        using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+        {
+            if (on) k.SetValue("DesktopSwipe", "\"" + Application.ExecutablePath + "\"");
+            else k.DeleteValue("DesktopSwipe", false);
+        }
+    }
+
+    static Icon MakeIcon(bool on)
+    {
+        using (var bmp = new Bitmap(32, 32))
+        {
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                Color c = on ? Color.FromArgb(70, 160, 255) : Color.Gray;
+                using (var pen = new Pen(c, 3))
+                using (var brush = new SolidBrush(c))
+                {
+                    g.DrawRectangle(pen, 2, 7, 12, 18);   // left desktop
+                    g.FillRectangle(brush, 18, 7, 12, 18); // right desktop
+                }
+            }
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+    }
+}
+
+static class Native
+{
+    public const int WH_MOUSE_LL = 14;
+    public const int WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_RBUTTONDOWN = 0x0204;
+    public const int WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208;
+    public const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2;
+    public const uint MOUSEEVENTF_MIDDLEDOWN = 0x20, MOUSEEVENTF_MIDDLEUP = 0x40;
+    public const ushort VK_TAB = 0x09, VK_LEFT = 0x25, VK_RIGHT = 0x27, VK_D = 0x44, VK_LWIN = 0x5B, VK_LCONTROL = 0xA2;
+
+    public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData, flags, time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT { public uint type; public InputUnion u; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc fn, IntPtr hMod, uint threadId);
+    [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
