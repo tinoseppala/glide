@@ -18,11 +18,17 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+// Load the Windows DLLs we call only from System32, never from the folder Glide.exe sits in
+// (which may be Downloads), so a stray DLL with the same name can't be picked up.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 static class Program
 {
     [STAThread]
     static void Main()
     {
+        Native.SetDllDirectory(""); // also take the current directory out of the DLL search order
+
         // Must be per-monitor DPI aware, otherwise GetCursorPos and the hook's coordinates
         // disagree on scaled displays and we'd see phantom movement.
         try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
@@ -458,4 +464,5 @@ static partial class Native
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool SetDllDirectory(string path);
 }
