@@ -1,7 +1,7 @@
 // Glide's logo, drawn in code so it stays sharp at every size.
 // A line-style screen (the workspace) gliding to the right, with speed lines trailing behind it.
-//   Render(...)      app icon: white symbol on a coloured tile (exe, README)
-//   RenderTray(...)  symbol only, white (or dark for a light taskbar), dimmed when paused
+// Used for the tray icon: white (or dark on a light taskbar), dimmed when paused.
+// assets\glide.ico and assets\glide.png were rendered from the same drawing.
 
 using System;
 using System.Drawing;
@@ -11,30 +11,6 @@ using Microsoft.Win32;
 
 static class GlideIcon
 {
-    /// App icon: white symbol on a rounded gradient tile.
-    public static Bitmap Render(int size, bool enabled)
-    {
-        var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            Setup(g);
-            float s = size;
-            var tile = new RectangleF(s * 0.02f, s * 0.02f, s * 0.96f, s * 0.96f);
-            Color c1 = enabled ? Color.FromArgb(0x4C, 0x7D, 0xFF) : Color.FromArgb(0x9A, 0x9E, 0xA5);
-            Color c2 = enabled ? Color.FromArgb(0x6A, 0x3C, 0xE8) : Color.FromArgb(0x5F, 0x63, 0x6A);
-            using (var path = Rounded(tile, s * 0.23f))
-            using (var brush = new LinearGradientBrush(tile, c1, c2, 50f))
-                g.FillPath(brush, path);
-            // Soft highlight across the top for depth.
-            using (var path = Rounded(tile, s * 0.23f))
-            using (var brush = new LinearGradientBrush(tile, Color.FromArgb(40, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
-                g.FillPath(brush, path);
-
-            DrawSymbol(g, s * 0.16f, s * 0.15f, s * 0.68f, Color.White);
-        }
-        return bmp;
-    }
-
     /// Tray icon: just the symbol, coloured for the taskbar theme.
     public static Bitmap RenderTray(int size, bool enabled)
     {
