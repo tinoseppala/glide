@@ -16,13 +16,21 @@ class HotCorners
     static readonly string[] CornerNames = { "Top left", "Top right", "Bottom left", "Bottom right" };
     static readonly string[] ActionNames = { "Nothing", "Task View", "Show desktop", "Start menu", "Notification center", "Quick settings", "Widgets", "Lock screen", "Turn off display" };
     const string RegKey = @"Software\Glide";
-    const int DwellMs = 40;    // how long the cursor must rest in the corner
     const int RearmPx = 25;    // move this far out of the corner before it can fire again
-    const int ZonePx = 6;      // how close to the very corner counts as "in" it
+
+    // Sensitivity levels: how long the cursor must rest in the corner, and how close to the
+    // very corner counts as "in" it. Bigger area + shorter wait = less effort to trigger.
+    static readonly string[] SensNames = { "Highest", "High", "Default", "Low" };
+    static readonly int[] SensDwellMs = { 1, 20, 40, 150 };
+    static readonly int[] SensZonePx = { 12, 9, 6, 3 };
+    const int DefaultSens = 2;
 
     readonly Action[] actions = { Action.TaskView, Action.None, Action.None, Action.None };
     readonly MenuItem[][] items = new MenuItem[4][];
-    readonly Timer dwell = new Timer { Interval = DwellMs };
+    readonly MenuItem[] sensItems = new MenuItem[SensNames.Length];
+    readonly Timer dwell = new Timer();
+    int sens = DefaultSens;
+    int zonePx;
     Corner pending = Corner.None;
     Corner spent = Corner.None;   // corner that already fired, waiting for the cursor to leave
     Native.POINT spentAt;
@@ -33,6 +41,9 @@ class HotCorners
             if (k != null)
                 for (int i = 0; i < 4; i++)
                     actions[i] = (Action)(int)k.GetValue("HotCorner" + i, (int)actions[i]);
+        using (var k = Registry.CurrentUser.OpenSubKey(RegKey))
+            if (k != null) sens = Math.Max(0, Math.Min(SensNames.Length - 1, (int)k.GetValue("HotCornerSensitivity", DefaultSens)));
+        ApplySensitivity();
         dwell.Tick += delegate { dwell.Stop(); Fire(); };
     }
 
@@ -49,8 +60,22 @@ class HotCorners
             }
             corners[c] = new MenuItem(CornerNames[c], items[c]);
         }
+        for (int i = 0; i < SensNames.Length; i++)
+        {
+            int ii = i;
+            sensItems[i] = new MenuItem(SensNames[i], delegate { sens = ii; ApplySensitivity(); Save(); Refresh(); }) { RadioCheck = true };
+        }
+        var all = new List<MenuItem>(corners);
+        all.Add(new MenuItem("-"));
+        all.Add(new MenuItem("Sensitivity", sensItems));
         Refresh();
-        return new MenuItem("Hot corners", corners);
+        return new MenuItem("Hot corners", all.ToArray());
+    }
+
+    void ApplySensitivity()
+    {
+        dwell.Interval = SensDwellMs[sens];
+        zonePx = SensZonePx[sens];
     }
 
     void Refresh()
@@ -58,12 +83,17 @@ class HotCorners
         for (int c = 0; c < 4; c++)
             if (items[c] != null)
                 for (int a = 0; a < items[c].Length; a++) items[c][a].Checked = (int)actions[c] == a;
+        for (int i = 0; i < sensItems.Length; i++)
+            if (sensItems[i] != null) sensItems[i].Checked = sens == i;
     }
 
     void Save()
     {
         using (var k = Registry.CurrentUser.CreateSubKey(RegKey))
+        {
             for (int i = 0; i < 4; i++) k.SetValue("HotCorner" + i, (int)actions[i], RegistryValueKind.DWord);
+            k.SetValue("HotCornerSensitivity", sens, RegistryValueKind.DWord);
+        }
     }
 
     /// Called from the mouse hook for every move while no gesture is active. Must stay cheap.
@@ -113,14 +143,14 @@ class HotCorners
 
     /// Which outer corner of a monitor the point is in. Corners where two monitors meet don't count,
     /// since the cursor passes through those when moving between screens.
-    static Corner CornerAt(Native.POINT pt)
+    Corner CornerAt(Native.POINT pt)
     {
         IntPtr mon = Native.MonitorFromPoint(pt, 2 /* NEAREST */);
         var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf(typeof(Native.MONITORINFO)) };
         if (!Native.GetMonitorInfo(mon, ref mi)) return Corner.None;
         var r = mi.rcMonitor;
-        bool left = pt.X < r.Left + ZonePx, right = pt.X >= r.Right - ZonePx;
-        bool top = pt.Y < r.Top + ZonePx, bottom = pt.Y >= r.Bottom - ZonePx;
+        bool left = pt.X < r.Left + zonePx, right = pt.X >= r.Right - zonePx;
+        bool top = pt.Y < r.Top + zonePx, bottom = pt.Y >= r.Bottom - zonePx;
         if (!(left || right) || !(top || bottom)) return Corner.None;
 
         var outX = new Native.POINT { X = left ? r.Left - 2 : r.Right + 1, Y = top ? r.Top : r.Bottom - 1 };
@@ -138,6 +168,12 @@ class HotCorners
         Native.GetClassName(fg, cls, cls.Capacity);
         string c = cls.ToString();
         if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd") return false;
+        // Windows' own full-screen views (Task View, etc.) belong to Explorer. Letting the corner
+        // fire there is what makes it a toggle: the same corner closes Task View again.
+        uint pid;
+        Native2.GetWindowThreadProcessId(fg, out pid);
+        try { if (System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return false; }
+        catch { }
         Native.RECT wr;
         if (!Native.GetWindowRect(fg, out wr)) return false;
         var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf(typeof(Native.MONITORINFO)) };

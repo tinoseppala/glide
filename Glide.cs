@@ -77,7 +77,7 @@ class GlideApp : ApplicationContext
     IntPtr hook = IntPtr.Zero;
     readonly Control invoker;
     readonly NotifyIcon tray;
-    readonly Icon iconOn, iconOff;
+    Icon iconOn, iconOff;
     MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces;
     MenuItem[] miSens;
 
@@ -90,8 +90,8 @@ class GlideApp : ApplicationContext
         var h = invoker.Handle; // force handle creation for BeginInvoke
 
         int iconSize = SystemInformation.SmallIconSize.Width;
-        iconOn = GlideIcon.CreateIcon(iconSize, true);
-        iconOff = GlideIcon.CreateIcon(iconSize, false);
+        iconOn = GlideIcon.CreateTrayIcon(iconSize, true);
+        iconOff = GlideIcon.CreateTrayIcon(iconSize, false);
 
         miEnabled = new MenuItem("Enabled", delegate { enabled = !enabled; SaveSettings(); RefreshUi(); });
         miInvert = new MenuItem("Invert swipe direction", delegate { invert = !invert; SaveSettings(); RefreshUi(); });
@@ -133,6 +133,13 @@ class GlideApp : ApplicationContext
 
         tray = new NotifyIcon { ContextMenu = menu, Visible = true };
         tray.DoubleClick += delegate { enabled = !enabled; SaveSettings(); RefreshUi(); };
+        // Light/dark taskbar changed: redraw the tray icon in the matching colour.
+        SystemEvents.UserPreferenceChanged += delegate
+        {
+            iconOn = GlideIcon.CreateTrayIcon(iconSize, true);
+            iconOff = GlideIcon.CreateTrayIcon(iconSize, false);
+            RefreshUi();
+        };
         RefreshUi();
 
         spaces = new SpaceManager(maximizedSpaces);
