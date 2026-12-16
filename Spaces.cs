@@ -8,7 +8,7 @@
 // Creating desktops and moving other apps' windows is only possible through undocumented
 // Windows interfaces. The ones below are the Windows 11 24H2+ versions, checked on build 26300.
 // Desktops are tracked by id (not by COM pointer), and the window->desktop mapping is saved in
-// the registry, so an Explorer restart or a DesktopSwipe restart doesn't lose track of anything.
+// the registry, so an Explorer restart or a Glide restart doesn't lose track of anything.
 //
 // Windows that *open* already maximized are deliberately left alone: moving a window while it
 // is still being created crashed Explorer on build 26300.
@@ -198,7 +198,7 @@ class SpaceManager : IDisposable
         public Guid HomeId, OwnId;
     }
 
-    const string StateKey = @"Software\DesktopSwipe\Spaces";
+    const string StateKey = @"Software\Glide\Spaces";
     const int NewWindowGraceMs = 1500; // windows younger than this that are maximized are left alone
 
     readonly VirtualDesktops vd = new VirtualDesktops();
@@ -439,7 +439,7 @@ class SpaceManager : IDisposable
         catch { }
     }
 
-    /// Picks up spaces from a previous run (DesktopSwipe restarted or crashed).
+    /// Picks up spaces from a previous run (Glide restarted or crashed).
     void LoadState()
     {
         var stale = new List<Entry>();

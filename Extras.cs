@@ -15,9 +15,10 @@ class HotCorners
 
     static readonly string[] CornerNames = { "Top left", "Top right", "Bottom left", "Bottom right" };
     static readonly string[] ActionNames = { "Nothing", "Task View", "Show desktop", "Start menu", "Notification center", "Quick settings", "Widgets", "Lock screen", "Turn off display" };
-    const string RegKey = @"Software\DesktopSwipe";
-    const int DwellMs = 120;   // how long the cursor must rest in the corner
+    const string RegKey = @"Software\Glide";
+    const int DwellMs = 40;    // how long the cursor must rest in the corner
     const int RearmPx = 25;    // move this far out of the corner before it can fire again
+    const int ZonePx = 6;      // how close to the very corner counts as "in" it
 
     readonly Action[] actions = { Action.TaskView, Action.None, Action.None, Action.None };
     readonly MenuItem[][] items = new MenuItem[4][];
@@ -99,12 +100,12 @@ class HotCorners
     {
         switch (a)
         {
-            case Action.TaskView: SwipeApp.SendCombo(Native.VK_LWIN, Native.VK_TAB); break;
-            case Action.ShowDesktop: SwipeApp.SendCombo(Native.VK_LWIN, Native.VK_D); break;
-            case Action.StartMenu: SwipeApp.SendCombo(Native.VK_LWIN); break;
-            case Action.NotificationCenter: SwipeApp.SendCombo(Native.VK_LWIN, 0x4E /* N */); break;
-            case Action.QuickSettings: SwipeApp.SendCombo(Native.VK_LWIN, 0x41 /* A */); break;
-            case Action.Widgets: SwipeApp.SendCombo(Native.VK_LWIN, 0x57 /* W */); break;
+            case Action.TaskView: GlideApp.SendCombo(Native.VK_LWIN, Native.VK_TAB); break;
+            case Action.ShowDesktop: GlideApp.SendCombo(Native.VK_LWIN, Native.VK_D); break;
+            case Action.StartMenu: GlideApp.SendCombo(Native.VK_LWIN); break;
+            case Action.NotificationCenter: GlideApp.SendCombo(Native.VK_LWIN, 0x4E /* N */); break;
+            case Action.QuickSettings: GlideApp.SendCombo(Native.VK_LWIN, 0x41 /* A */); break;
+            case Action.Widgets: GlideApp.SendCombo(Native.VK_LWIN, 0x57 /* W */); break;
             case Action.LockScreen: Native.LockWorkStation(); break;
             case Action.ScreenOff: Native.PostMessage((IntPtr)0xFFFF, 0x0112 /* WM_SYSCOMMAND */, (IntPtr)0xF170 /* SC_MONITORPOWER */, (IntPtr)2); break;
         }
@@ -118,12 +119,12 @@ class HotCorners
         var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf(typeof(Native.MONITORINFO)) };
         if (!Native.GetMonitorInfo(mon, ref mi)) return Corner.None;
         var r = mi.rcMonitor;
-        bool left = pt.X <= r.Left + 1, right = pt.X >= r.Right - 2;
-        bool top = pt.Y <= r.Top + 1, bottom = pt.Y >= r.Bottom - 2;
+        bool left = pt.X < r.Left + ZonePx, right = pt.X >= r.Right - ZonePx;
+        bool top = pt.Y < r.Top + ZonePx, bottom = pt.Y >= r.Bottom - ZonePx;
         if (!(left || right) || !(top || bottom)) return Corner.None;
 
-        var outX = new Native.POINT { X = left ? r.Left - 2 : r.Right + 1, Y = pt.Y };
-        var outY = new Native.POINT { X = pt.X, Y = top ? r.Top - 2 : r.Bottom + 1 };
+        var outX = new Native.POINT { X = left ? r.Left - 2 : r.Right + 1, Y = top ? r.Top : r.Bottom - 1 };
+        var outY = new Native.POINT { X = left ? r.Left : r.Right - 1, Y = top ? r.Top - 2 : r.Bottom + 1 };
         if (Native.MonitorFromPoint(outX, 0) != IntPtr.Zero || Native.MonitorFromPoint(outY, 0) != IntPtr.Zero) return Corner.None;
 
         return top ? (left ? Corner.TopLeft : Corner.TopRight) : (left ? Corner.BottomLeft : Corner.BottomRight);
@@ -151,7 +152,7 @@ class HotCorners
 class DesktopJump : IDisposable
 {
     public enum Mode { Off = 0, Ctrl = 1, CtrlShift = 2 }
-    const string RegKey = @"Software\DesktopSwipe";
+    const string RegKey = @"Software\Glide";
 
     readonly VirtualDesktops vd = new VirtualDesktops();
     readonly Native.LowLevelKeyboardProc proc;

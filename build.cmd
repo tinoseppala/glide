@@ -1,4 +1,4 @@
 @echo off
-rem Builds DesktopSwipe.exe with the C# compiler included in Windows (.NET Framework 4).
+rem Builds Glide.exe with the C# compiler included in Windows (.NET Framework 4). Nothing to install.
 cd /d "%~dp0"
-"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:anycpu /optimize+ /out:DesktopSwipe.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll DesktopSwipe.cs Spaces.cs Extras.cs
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:anycpu /optimize+ /win32icon:assets\glide.ico /out:Glide.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll Glide.cs Spaces.cs Extras.cs Icon.cs

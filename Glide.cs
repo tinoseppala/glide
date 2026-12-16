@@ -1,10 +1,12 @@
-// DesktopSwipe - hold the middle mouse button and drag to switch virtual desktops,
-// like Mac Mouse Fix's three-finger swipe on macOS.
+// Glide - macOS-style desktop workflow for Windows.
 //
+// Mouse gestures (hold the middle button and drag, like Mac Mouse Fix's trackpad swipes):
 //   Drag left / right  -> switch one desktop (fires while you drag; release to switch again)
 //   Drag up            -> Task View (Win+Tab)
 //   Drag down          -> Show desktop (Win+D)  [configurable]
 //   Click (no drag)    -> a normal middle click is passed through
+// Spaces (Spaces.cs): maximized windows get their own desktop, like full-screen apps on macOS.
+// Extras (Extras.cs): hot corners, and Ctrl+1..9 to jump to a desktop.
 //
 // Build: run build.cmd (uses the C# compiler that ships with Windows, nothing to install).
 
@@ -26,20 +28,30 @@ static class Program
         try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
         catch { try { Native.SetProcessDPIAware(); } catch { } }
 
+        // Glide used to be called DesktopSwipe; two copies would fight over the mouse.
+        Mutex old;
+        if (Mutex.TryOpenExisting("DesktopSwipe_SingleInstance_Mutex", out old))
+        {
+            old.Dispose();
+            MessageBox.Show("DesktopSwipe (the old name of Glide) is still running.\n\nRight-click its tray icon, choose Exit, then start Glide again.", "Glide");
+            return;
+        }
+
         bool created;
-        using (var mutex = new Mutex(true, "DesktopSwipe_SingleInstance_Mutex", out created))
+        using (var mutex = new Mutex(true, "Glide_SingleInstance_Mutex", out created))
         {
             if (!created) return;
+            GlideApp.MigrateSettings();
             Application.EnableVisualStyles();
-            Application.Run(new SwipeApp());
+            Application.Run(new GlideApp());
         }
     }
 }
 
-class SwipeApp : ApplicationContext
+class GlideApp : ApplicationContext
 {
     static readonly IntPtr Marker = new IntPtr(0x53574950); // tags our own injected input ("SWIP")
-    const string RegKey = @"Software\DesktopSwipe";
+    const string RegKey = @"Software\Glide";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     // Settings
@@ -69,7 +81,7 @@ class SwipeApp : ApplicationContext
     MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces;
     MenuItem[] miSens;
 
-    public SwipeApp()
+    public GlideApp()
     {
         LoadSettings();
 
@@ -77,17 +89,18 @@ class SwipeApp : ApplicationContext
         invoker.CreateControl();
         var h = invoker.Handle; // force handle creation for BeginInvoke
 
-        iconOn = MakeIcon(true);
-        iconOff = MakeIcon(false);
+        int iconSize = SystemInformation.SmallIconSize.Width;
+        iconOn = GlideIcon.CreateIcon(iconSize, true);
+        iconOff = GlideIcon.CreateIcon(iconSize, false);
 
         miEnabled = new MenuItem("Enabled", delegate { enabled = !enabled; SaveSettings(); RefreshUi(); });
-        miInvert = new MenuItem("Invert direction", delegate { invert = !invert; SaveSettings(); RefreshUi(); });
+        miInvert = new MenuItem("Invert swipe direction", delegate { invert = !invert; SaveSettings(); RefreshUi(); });
         miDown = new MenuItem("Drag down shows desktop", delegate { downShowsDesktop = !downShowsDesktop; SaveSettings(); RefreshUi(); });
         miSens = new[]
         {
-            new MenuItem("High (40 px)", delegate { threshold = 40; SaveSettings(); RefreshUi(); }),
+            new MenuItem("Short (40 px)", delegate { threshold = 40; SaveSettings(); RefreshUi(); }),
             new MenuItem("Medium (80 px)", delegate { threshold = 80; SaveSettings(); RefreshUi(); }),
-            new MenuItem("Low (140 px)", delegate { threshold = 140; SaveSettings(); RefreshUi(); }),
+            new MenuItem("Long (140 px)", delegate { threshold = 140; SaveSettings(); RefreshUi(); }),
         };
         foreach (var m in miSens) m.RadioCheck = true;
         miSpaces = new MenuItem("Maximized windows get their own desktop", delegate { maximizedSpaces = !maximizedSpaces; spaces.Enabled = maximizedSpaces; SaveSettings(); RefreshUi(); });
@@ -98,15 +111,21 @@ class SwipeApp : ApplicationContext
 
         var menu = new ContextMenu(new[]
         {
+            new MenuItem("Glide") { Enabled = false },
             miEnabled,
             new MenuItem("-"),
-            new MenuItem("Sensitivity", miSens),
-            miInvert,
-            miDown,
-            miSpaces,
-            new MenuItem("-"),
+            new MenuItem("Mouse gestures", new[]
+            {
+                new MenuItem("Swipe distance", miSens),
+                miInvert,
+                miDown,
+            }),
+            new MenuItem("Desktops", new[]
+            {
+                miSpaces,
+                jump.BuildMenu(),
+            }),
             hotCorners.BuildMenu(),
-            jump.BuildMenu(),
             new MenuItem("-"),
             miStartup,
             new MenuItem("Exit", delegate { ExitThread(); }),
@@ -121,7 +140,7 @@ class SwipeApp : ApplicationContext
         hookProc = HookCallback;
         hook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, Native.GetModuleHandle(null), 0);
         if (hook == IntPtr.Zero)
-            MessageBox.Show("Could not install the mouse hook (error " + Marshal.GetLastWin32Error() + ").", "DesktopSwipe");
+            MessageBox.Show("Could not install the mouse hook (error " + Marshal.GetLastWin32Error() + ").", "Glide");
     }
 
     protected override void ExitThreadCore()
@@ -265,7 +284,7 @@ class SwipeApp : ApplicationContext
         miSens[2].Checked = threshold == 140;
         miStartup.Checked = IsStartup();
         tray.Icon = enabled ? iconOn : iconOff;
-        tray.Text = enabled ? "DesktopSwipe - middle-drag to switch desktops" : "DesktopSwipe (paused)";
+        tray.Text = enabled ? "Glide" : "Glide (paused)";
         if (!enabled) pressed = false;
     }
 
@@ -297,37 +316,54 @@ class SwipeApp : ApplicationContext
     static bool IsStartup()
     {
         using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
-            return k != null && k.GetValue("DesktopSwipe") != null;
+            return k != null && k.GetValue("Glide") != null;
     }
 
     static void SetStartup(bool on)
     {
         using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
         {
-            if (on) k.SetValue("DesktopSwipe", "\"" + Application.ExecutablePath + "\"");
-            else k.DeleteValue("DesktopSwipe", false);
+            if (on) k.SetValue("Glide", "\"" + Application.ExecutablePath + "\"");
+            else k.DeleteValue("Glide", false);
         }
     }
 
-    static Icon MakeIcon(bool on)
+    /// One-time move of settings, saved spaces and the autostart entry from the old DesktopSwipe name.
+    internal static void MigrateSettings()
     {
-        using (var bmp = new Bitmap(32, 32))
+        try
         {
-            using (var g = Graphics.FromImage(bmp))
+            using (var oldKey = Registry.CurrentUser.OpenSubKey(@"Software\DesktopSwipe"))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-                Color c = on ? Color.FromArgb(70, 160, 255) : Color.Gray;
-                using (var pen = new Pen(c, 3))
-                using (var brush = new SolidBrush(c))
+                if (oldKey == null) return;
+                if (Registry.CurrentUser.OpenSubKey(RegKey) == null)
                 {
-                    g.DrawRectangle(pen, 2, 7, 12, 18);   // left desktop
-                    g.FillRectangle(brush, 18, 7, 12, 18); // right desktop
+                    using (var newKey = Registry.CurrentUser.CreateSubKey(RegKey))
+                    {
+                        foreach (var name in oldKey.GetValueNames())
+                            newKey.SetValue(name, oldKey.GetValue(name), oldKey.GetValueKind(name));
+                        using (var oldSpaces = oldKey.OpenSubKey("Spaces"))
+                            if (oldSpaces != null)
+                                using (var newSpaces = newKey.CreateSubKey("Spaces"))
+                                    foreach (var name in oldSpaces.GetValueNames())
+                                        newSpaces.SetValue(name, oldSpaces.GetValue(name));
+                    }
                 }
             }
-            return Icon.FromHandle(bmp.GetHicon());
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\DesktopSwipe", false);
+
+            using (var run = Registry.CurrentUser.OpenSubKey(RunKey, true))
+            {
+                if (run != null && run.GetValue("DesktopSwipe") != null)
+                {
+                    run.DeleteValue("DesktopSwipe", false);
+                    run.SetValue("Glide", "\"" + Application.ExecutablePath + "\"");
+                }
+            }
         }
+        catch { }
     }
+
 }
 
 static class Native
