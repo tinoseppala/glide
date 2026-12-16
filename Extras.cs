@@ -30,7 +30,7 @@ class HotCorners
     readonly MenuItem[] sensItems = new MenuItem[SensNames.Length];
     readonly Timer dwell = new Timer();
     int sens = DefaultSens;
-    int zonePx;
+    int zonePx, dwellMs;
     Corner pending = Corner.None;
     Corner spent = Corner.None;   // corner that already fired, waiting for the cursor to leave
     Native.POINT spentAt;
@@ -74,7 +74,8 @@ class HotCorners
 
     void ApplySensitivity()
     {
-        dwell.Interval = SensDwellMs[sens];
+        // Only plain fields here: the menu runs on the UI thread, the timer on the input thread.
+        dwellMs = SensDwellMs[sens];
         zonePx = SensZonePx[sens];
     }
 
@@ -108,7 +109,11 @@ class HotCorners
         if (c == pending) return;
         pending = c;
         dwell.Stop();
-        if (c != Corner.None && actions[(int)c] != Action.None) dwell.Start();
+        if (c != Corner.None && actions[(int)c] != Action.None)
+        {
+            dwell.Interval = dwellMs;
+            dwell.Start();
+        }
     }
 
     void Fire()
@@ -192,7 +197,7 @@ class DesktopJump : IDisposable
 
     readonly VirtualDesktops vd = new VirtualDesktops();
     readonly Native.LowLevelKeyboardProc proc;
-    readonly IntPtr hook;
+    IntPtr hook;
     readonly Control invoker;
     readonly HashSet<uint> swallowed = new HashSet<uint>(); // number keys whose key-up we must eat too
     readonly MenuItem[] items = new MenuItem[3];
@@ -204,7 +209,18 @@ class DesktopJump : IDisposable
         using (var k = Registry.CurrentUser.OpenSubKey(RegKey))
             if (k != null) mode = (Mode)(int)k.GetValue("DesktopJump", (int)Mode.Ctrl);
         proc = Callback;
+    }
+
+    /// Called on the input thread, so key presses never wait for the UI thread.
+    public void InstallHook()
+    {
         hook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, proc, Native.GetModuleHandle(null), 0);
+    }
+
+    public void RemoveHook()
+    {
+        if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+        hook = IntPtr.Zero;
     }
 
     public MenuItem BuildMenu()
@@ -228,7 +244,7 @@ class DesktopJump : IDisposable
 
     public void Dispose()
     {
-        if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+        RemoveHook();
         vd.Reset();
     }
 

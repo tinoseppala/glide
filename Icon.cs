@@ -95,7 +95,7 @@ static class GlideIcon
         }
     }
 
-    static bool TaskbarIsLight()
+    public static bool TaskbarIsLight()
     {
         try
         {

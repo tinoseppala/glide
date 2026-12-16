@@ -75,7 +75,9 @@ class GlideApp : ApplicationContext
 
     readonly Native.LowLevelMouseProc hookProc; // keep a reference so the GC doesn't collect it
     IntPtr hook = IntPtr.Zero;
-    readonly Control invoker;
+    readonly Control invoker;        // UI thread: menus, tray, desktop management
+    Control inputInvoker;            // input thread: mouse/keyboard hooks and the keys we send
+    Thread inputThread;
     readonly NotifyIcon tray;
     Icon iconOn, iconOff;
     MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces;
@@ -134,8 +136,13 @@ class GlideApp : ApplicationContext
         tray = new NotifyIcon { ContextMenu = menu, Visible = true };
         tray.DoubleClick += delegate { enabled = !enabled; SaveSettings(); RefreshUi(); };
         // Light/dark taskbar changed: redraw the tray icon in the matching colour.
+        bool lightTaskbar = GlideIcon.TaskbarIsLight();
         SystemEvents.UserPreferenceChanged += delegate
         {
+            // This fires for many reasons (including desktop switches); only redraw on a theme change.
+            bool light = GlideIcon.TaskbarIsLight();
+            if (light == lightTaskbar) return;
+            lightTaskbar = light;
             iconOn = GlideIcon.CreateTrayIcon(iconSize, true);
             iconOff = GlideIcon.CreateTrayIcon(iconSize, false);
             RefreshUi();
@@ -145,14 +152,46 @@ class GlideApp : ApplicationContext
         spaces = new SpaceManager(maximizedSpaces);
 
         hookProc = HookCallback;
-        hook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, Native.GetModuleHandle(null), 0);
+        StartInputThread();
         if (hook == IntPtr.Zero)
             MessageBox.Show("Could not install the mouse hook (error " + Marshal.GetLastWin32Error() + ").", "Glide");
     }
 
+    /// Every mouse and keyboard event in the system waits for our hooks, so they get a thread of
+    /// their own that never does anything slow (talking to Explorer, updating the tray, ...).
+    void StartInputThread()
+    {
+        var ready = new ManualResetEvent(false);
+        inputThread = new Thread(() =>
+        {
+            inputInvoker = new Control();
+            inputInvoker.CreateControl();
+            var handle = inputInvoker.Handle;
+            hook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, Native.GetModuleHandle(null), 0);
+            jump.InstallHook();
+            ready.Set();
+            Application.Run();
+        });
+        inputThread.IsBackground = true;
+        inputThread.Priority = ThreadPriority.Highest;
+        inputThread.SetApartmentState(ApartmentState.STA);
+        inputThread.Name = "Glide input";
+        inputThread.Start();
+        ready.WaitOne();
+    }
+
     protected override void ExitThreadCore()
     {
-        if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+        try
+        {
+            inputInvoker.Invoke((Action)(() =>
+            {
+                if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+                jump.RemoveHook();
+                Application.ExitThread();
+            }));
+        }
+        catch { }
         spaces.Dispose(); // put every window back on its own desktop
         jump.Dispose();
         tray.Visible = false;
@@ -184,7 +223,7 @@ class GlideApp : ApplicationContext
             case Native.WM_MBUTTONUP:
                 if (!pressed) break;
                 pressed = false;
-                if (!gestureFired) invoker.BeginInvoke((Action)SendMiddleClick);
+                if (!gestureFired) inputInvoker.BeginInvoke((Action)SendMiddleClick);
                 return (IntPtr)1;
 
             case Native.WM_MOUSEMOVE:
@@ -221,7 +260,7 @@ class GlideApp : ApplicationContext
                 // "Natural" like a trackpad: drag left -> content moves left -> go to the desktop on the right.
                 bool goRight = (accX < 0) != invert;
                 gestureFired = true;
-                invoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LCONTROL, Native.VK_LWIN, goRight ? Native.VK_RIGHT : Native.VK_LEFT)));
+                inputInvoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LCONTROL, Native.VK_LWIN, goRight ? Native.VK_RIGHT : Native.VK_LEFT)));
             }
         }
         else
@@ -229,13 +268,13 @@ class GlideApp : ApplicationContext
             if (accY <= -threshold)
             {
                 gestureFired = true;
-                invoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LWIN, Native.VK_TAB)));
+                inputInvoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LWIN, Native.VK_TAB)));
             }
             else if (accY >= threshold)
             {
                 gestureFired = true;
                 if (downShowsDesktop)
-                    invoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LWIN, Native.VK_D)));
+                    inputInvoker.BeginInvoke((Action)(() => SendCombo(Native.VK_LWIN, Native.VK_D)));
             }
         }
     }
