@@ -40,6 +40,8 @@ Push the cursor into a screen corner to trigger:
 Each corner can be set separately. Corners don't fire while you're dragging something or while a full-screen game or video is in front.
 ### Jump to a desktop
 **Ctrl+1 … Ctrl+9** jumps straight to that desktop. If there's no desktop with that number, the keys go to the app as usual. Can be switched to Ctrl+Shift+1–9 or turned off, if you'd rather keep Ctrl+number for browser tabs.
+### Taskbar across desktops
+Tray menu → Desktops → **Taskbar shows apps from all desktops**. Clicking an app on the taskbar then jumps to the desktop its window is on, instead of opening a new window on the current one. This is the same as Windows' own setting under Settings → System → Multitasking → Desktops.
 ## Install
 
 1. Download `Glide.exe` from [Releases](../../releases) and put it in a folder of your choice.

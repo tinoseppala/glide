@@ -79,7 +79,7 @@ class GlideApp : ApplicationContext
     Thread inputThread;
     readonly NotifyIcon tray;
     Icon iconOn, iconOff;
-    MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces, miInstant;
+    MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces, miInstant, miTaskbarAll;
     MenuItem[] miSens;
 
     public GlideApp()
@@ -106,6 +106,7 @@ class GlideApp : ApplicationContext
         foreach (var m in miSens) m.RadioCheck = true;
         miSpaces = new MenuItem("Maximized windows get their own desktop", delegate { maximizedSpaces = !maximizedSpaces; spaces.Enabled = maximizedSpaces; SaveSettings(); RefreshUi(); });
         miStartup = new MenuItem("Start with Windows", delegate { SetStartup(!IsStartup()); RefreshUi(); });
+        miTaskbarAll = new MenuItem("Taskbar shows apps from all desktops", delegate { SetTaskbarShowsAll(!TaskbarShowsAll()); RefreshUi(); });
 
         hotCorners = new HotCorners();
         jump = new DesktopJump(invoker);
@@ -127,6 +128,7 @@ class GlideApp : ApplicationContext
             {
                 miSpaces,
                 miInstant,
+                miTaskbarAll,
                 jump.BuildMenu(),
             }),
             hotCorners.BuildMenu(),
@@ -356,6 +358,7 @@ class GlideApp : ApplicationContext
         miSens[1].Checked = threshold == 80;
         miSens[2].Checked = threshold == 140;
         miStartup.Checked = IsStartup();
+        miTaskbarAll.Checked = TaskbarShowsAll();
         tray.Icon = enabled ? iconOn : iconOff;
         tray.Text = enabled ? "Glide" : "Glide (paused)";
         if (!enabled) pressed = false;
@@ -401,6 +404,29 @@ class GlideApp : ApplicationContext
             if (on) k.SetValue("Glide", "\"" + Application.ExecutablePath + "\"");
             else k.DeleteValue("Glide", false);
         }
+    }
+
+    // Windows' own setting (Settings > System > Multitasking > Desktops). With it on, clicking an
+    // app on the taskbar jumps to the desktop its window is on instead of opening a new window.
+    const string ExplorerAdvancedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+
+    static bool TaskbarShowsAll()
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(ExplorerAdvancedKey))
+        {
+            object v = k == null ? null : k.GetValue("VirtualDesktopTaskbarFilter");
+            return v is int && (int)v == 0; // missing = Windows default, current desktop only
+        }
+    }
+
+    static void SetTaskbarShowsAll(bool on)
+    {
+        using (var k = Registry.CurrentUser.CreateSubKey(ExplorerAdvancedKey))
+            k.SetValue("VirtualDesktopTaskbarFilter", on ? 0 : 1, RegistryValueKind.DWord);
+        // Tell Explorer to reread its taskbar settings, as the Settings app does.
+        UIntPtr result;
+        Native.SendMessageTimeout(Native.HWND_BROADCAST, Native.WM_SETTINGCHANGE, UIntPtr.Zero, "TraySettings",
+            Native.SMTO_ABORTIFHUNG, 1000, out result);
     }
 
 }
@@ -465,4 +491,9 @@ static partial class Native
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool SetDllDirectory(string path);
+
+    public static readonly IntPtr HWND_BROADCAST = (IntPtr)0xFFFF;
+    public const uint WM_SETTINGCHANGE = 0x001A, SMTO_ABORTIFHUNG = 0x2;
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, UIntPtr w, string l, uint flags, uint timeout, out UIntPtr result);
 }
