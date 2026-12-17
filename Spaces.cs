@@ -10,8 +10,18 @@
 // Desktops are tracked by id (not by COM pointer), and the window->desktop mapping is saved in
 // the registry, so an Explorer restart or a Glide restart doesn't lose track of anything.
 //
-// Windows that *open* already maximized are deliberately left alone: moving a window while it
-// is still being created crashed Explorer on build 26300.
+// Windows that *open* already maximized are normally left alone: moving a window while it
+// is still being created crashed Explorer on build 26300. Two exceptions, handled quietly (no
+// slide) once the window has settled for a few seconds:
+//   - windows already maximized when Glide starts (or when the feature is switched on)
+//   - windows that open maximized in the first minutes after Glide starts, as apps do at sign-in
+//
+// A full-screen game or app that opens while you're on one of these spaces is sent to the
+// space's home desktop instead, and you follow it there, so it never lands on top of a
+// maximized app. Full-screen windows never get a space of their own.
+//
+// Exiting Glide leaves every space in place; the next start picks them up again from the
+// registry, and tidies away any whose window closed or was restored in the meantime.
 
 using System;
 using System.Collections.Generic;
@@ -198,22 +208,30 @@ class SpaceManager : IDisposable
 
     const string StateKey = @"Software\Glide\Spaces";
     const int NewWindowGraceMs = 1500; // windows younger than this that are maximized are left alone
+    const int SettleMs = 3000;           // how long to wait before adopting a window that opened maximized
+    const int StartupMs = 120000;        // windows opening maximized this soon after Glide starts are adopted
+    const int LaunchMs = 20000;          // a new window going full screen this soon after appearing counts as a launch
 
     readonly VirtualDesktops vd = new VirtualDesktops();
     readonly Dictionary<IntPtr, Entry> entries = new Dictionary<IntPtr, Entry>();
     readonly Dictionary<IntPtr, bool> zoomed = new Dictionary<IntPtr, bool>();
     readonly Dictionary<IntPtr, DateTime> firstSeen = new Dictionary<IntPtr, DateTime>();
     readonly HashSet<IntPtr> pending = new HashSet<IntPtr>();
+    readonly HashSet<IntPtr> launched = new HashSet<IntPtr>(); // full-screen launches already dealt with
     readonly Timer debounce = new Timer { Interval = 150 };
     readonly Native.WinEventProc proc;
     readonly IntPtr hookObj, hookMin;
     readonly uint myPid = (uint)Process.GetCurrentProcess().Id;
+    readonly DateTime startedAt = DateTime.UtcNow;
     bool enabled;
     bool busy;
 
-    public SpaceManager(bool enabled)
+    readonly Exclusions exclusions;
+
+    public SpaceManager(bool enabled, Exclusions exclusions)
     {
         this.enabled = enabled;
+        this.exclusions = exclusions;
         Snapshot();
         LoadState();
 
@@ -221,6 +239,7 @@ class SpaceManager : IDisposable
         proc = OnWinEvent;
         hookObj = Native.SetWinEventHook(Native.EVENT_OBJECT_DESTROY, Native.EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
         hookMin = Native.SetWinEventHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
+        Later(SettleMs, AdoptExisting);
     }
 
     public bool Enabled
@@ -230,7 +249,7 @@ class SpaceManager : IDisposable
         {
             if (enabled == value) return;
             enabled = value;
-            if (!enabled) ReturnAll(); else Snapshot();
+            if (!enabled) ReturnAll(); else { Snapshot(); Later(500, AdoptExisting); }
         }
     }
 
@@ -239,11 +258,12 @@ class SpaceManager : IDisposable
         Native.UnhookWinEvent(hookObj);
         Native.UnhookWinEvent(hookMin);
         debounce.Dispose();
-        ReturnAll();
+        // Spaces stay as they are: the saved state lets the next start carry on with them.
+        SaveState();
         vd.Reset();
     }
 
-    /// Records current window states; windows already maximized now are left where they are.
+    /// Records current window states (AdoptExisting then gives maximized ones their own space).
     void Snapshot()
     {
         Native.EnumWindows((h, l) =>
@@ -266,7 +286,7 @@ class SpaceManager : IDisposable
         if (ev == Native.EVENT_OBJECT_DESTROY || ev == Native.EVENT_OBJECT_HIDE)
         {
             if (tracked) Queue(hwnd);
-            else if (ev == Native.EVENT_OBJECT_DESTROY) { zoomed.Remove(hwnd); firstSeen.Remove(hwnd); }
+            else if (ev == Native.EVENT_OBJECT_DESTROY) { zoomed.Remove(hwnd); firstSeen.Remove(hwnd); launched.Remove(hwnd); }
             return;
         }
         if (ev != Native.EVENT_OBJECT_LOCATIONCHANGE && ev != Native.EVENT_OBJECT_SHOW &&
@@ -277,7 +297,13 @@ class SpaceManager : IDisposable
         bool z = Native.IsZoomed(hwnd);
         bool prev;
         zoomed.TryGetValue(hwnd, out prev);
-        if (z != prev || (tracked && !z)) Queue(hwnd);
+        if (z != prev || (tracked && !z) || (!tracked && enabled && Young(hwnd, LaunchMs) && !launched.Contains(hwnd))) Queue(hwnd);
+    }
+
+    bool Young(IntPtr hwnd, int ms)
+    {
+        DateTime seen;
+        return firstSeen.TryGetValue(hwnd, out seen) && (DateTime.UtcNow - seen).TotalMilliseconds < ms;
     }
 
     void Queue(IntPtr hwnd)
@@ -316,20 +342,91 @@ class SpaceManager : IDisposable
         {
             if (!z) Return(e, true);
         }
+        else if (alive && enabled && Young(hwnd, LaunchMs) && !launched.Contains(hwnd) && FullscreenApp(hwnd))
+        {
+            launched.Add(hwnd);
+            // Wait until it's past the age where moving it could crash Explorer.
+            DateTime seen;
+            firstSeen.TryGetValue(hwnd, out seen);
+            int wait = Math.Max(200, NewWindowGraceMs + 500 - (int)(DateTime.UtcNow - seen).TotalMilliseconds);
+            Later(wait, () => SendHome(hwnd));
+        }
         else if (z && !prev && enabled)
         {
             DateTime seen;
             if (firstSeen.TryGetValue(hwnd, out seen) && (DateTime.UtcNow - seen).TotalMilliseconds < NewWindowGraceMs)
-                return; // opened maximized: leave it (moving a window mid-creation can crash Explorer)
-            Enter(hwnd);
+            {
+                // Opened maximized: moving a window mid-creation can crash Explorer, so normally leave it.
+                // Right after Glide starts (signing in, apps restoring themselves) adopt it once it has settled.
+                if ((DateTime.UtcNow - startedAt).TotalMilliseconds < StartupMs)
+                    Later(SettleMs, () => Adopt(hwnd));
+                return;
+            }
+            Enter(hwnd, false);
         }
     }
 
     // ------------------------------------------------------------ enter
 
-    void Enter(IntPtr hwnd)
+    // ------------------------------------------------------------ full-screen launches
+
+    /// A game or app covering the whole monitor without a title bar (not just a maximized window).
+    static bool FullscreenApp(IntPtr hwnd)
     {
-        if (!Eligible(hwnd) || !vd.Ensure()) return;
+        const int WS_CAPTION = 0x00C00000;
+        return (Native.GetWindowLong(hwnd, -16 /* GWL_STYLE */) & WS_CAPTION) != WS_CAPTION && AppInfo.IsFullscreen(hwnd);
+    }
+
+    /// Moves a full-screen window that opened on a maximized app's space to that space's home, and follows it.
+    void SendHome(IntPtr hwnd)
+    {
+        if (busy) { Later(300, () => SendHome(hwnd)); return; }
+        if (!enabled || entries.ContainsKey(hwnd) || !Native.IsWindow(hwnd) || !Eligible(hwnd) || !FullscreenApp(hwnd)) return;
+        if (!vd.Ensure()) return;
+        Guid cur = vd.CurrentId();
+        if (cur == Guid.Empty || vd.WindowDesktop(hwnd) != cur) return;
+
+        Guid home = Guid.Empty;
+        foreach (var other in entries.Values)
+            if (other.OwnId == cur) { home = other.HomeId; break; }
+        if (home == Guid.Empty || !VirtualDesktops.Order().Contains(home)) return; // not on a space: leave it
+
+        busy = true;
+        try
+        {
+            if (!vd.MoveWindow(hwnd, home)) return;
+            vd.Switch(home);
+            MakeForeground(hwnd);
+        }
+        finally { busy = false; }
+    }
+
+    // ------------------------------------------------------------ adopt
+
+    /// Gives every maximized window on the current desktop its own space, without sliding.
+    void AdoptExisting()
+    {
+        if (!enabled) return;
+        var list = new List<IntPtr>();
+        Native.EnumWindows((h, l) => { if (Native.IsWindowVisible(h) && Native.IsZoomed(h)) list.Add(h); return true; }, IntPtr.Zero);
+        list.Reverse(); // EnumWindows goes top to bottom: create the frontmost window's space last
+        foreach (var h in list) Adopt(h);
+    }
+
+    void Adopt(IntPtr hwnd)
+    {
+        if (!enabled || busy || entries.ContainsKey(hwnd)) return;
+        if (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd) || !Native.IsZoomed(hwnd)) return;
+        busy = true;
+        try { zoomed[hwnd] = true; Enter(hwnd, true); }
+        catch { }
+        finally { busy = false; }
+    }
+
+    /// quiet: no slide; the desktop only changes (instantly) if the window is the one in front.
+    void Enter(IntPtr hwnd, bool quiet)
+    {
+        if (!Eligible(hwnd) || exclusions.SpacesBlocked(hwnd) || FullscreenApp(hwnd) || !vd.Ensure()) return;
 
         Guid curId = vd.CurrentId();
         if (curId == Guid.Empty || vd.WindowDesktop(hwnd) != curId) return;
@@ -344,15 +441,24 @@ class SpaceManager : IDisposable
         if (ownId == Guid.Empty) return;
         vd.SetName(ownId, AppName(hwnd));
 
-        // Slide over carrying the window, so it never disappears from the screen.
-        bool switched = MakeForeground(hwnd) && vd.SwitchCarry(ownId);
-        if (vd.WindowDesktop(hwnd) != ownId && !vd.MoveWindow(hwnd, ownId))
+        if (quiet)
         {
-            if (switched) vd.Switch(curId);
-            vd.Remove(ownId, curId);
-            return;
+            bool front = Native.GetForegroundWindow() == hwnd;
+            if (!vd.MoveWindow(hwnd, ownId)) { vd.Remove(ownId, curId); return; }
+            if (front) vd.Switch(ownId); // keep the window you're looking at on screen
         }
-        if (!switched) vd.Switch(ownId);
+        else
+        {
+            // Slide over carrying the window, so it never disappears from the screen.
+            bool switched = MakeForeground(hwnd) && vd.SwitchCarry(ownId);
+            if (vd.WindowDesktop(hwnd) != ownId && !vd.MoveWindow(hwnd, ownId))
+            {
+                if (switched) vd.Switch(curId);
+                vd.Remove(ownId, curId);
+                return;
+            }
+            if (!switched) vd.Switch(ownId);
+        }
 
         uint pid;
         Native.GetWindowThreadProcessId(hwnd, out pid);

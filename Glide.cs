@@ -62,6 +62,7 @@ class GlideApp : ApplicationContext
     SpaceManager spaces;
     HotCorners hotCorners;
     DesktopJump jump;
+    readonly Exclusions exclusions = new Exclusions();
 
     // Gesture state
     enum Axis { None, Horizontal, Vertical }
@@ -79,7 +80,7 @@ class GlideApp : ApplicationContext
     Thread inputThread;
     readonly NotifyIcon tray;
     Icon iconOn, iconOff;
-    MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces, miInstant, miTaskbarAll;
+    MenuItem miEnabled, miInvert, miDown, miStartup, miSpaces, miInstant, miFullscreen, miTaskbarAll;
     MenuItem[] miSens;
 
     public GlideApp()
@@ -108,7 +109,8 @@ class GlideApp : ApplicationContext
         miStartup = new MenuItem("Start with Windows", delegate { SetStartup(!IsStartup()); RefreshUi(); });
         miTaskbarAll = new MenuItem("Taskbar shows apps from all desktops", delegate { SetTaskbarShowsAll(!TaskbarShowsAll()); RefreshUi(); });
 
-        hotCorners = new HotCorners();
+        miFullscreen = new MenuItem("Pause in full-screen games and videos", delegate { exclusions.SetPauseInFullscreen(!exclusions.PauseInFullscreen); RefreshUi(); });
+        hotCorners = new HotCorners(exclusions);
         jump = new DesktopJump(invoker);
         jump.Instant = instantSwitch;
         miInstant = new MenuItem("Instant switching (no slide animation)", delegate { instantSwitch = !instantSwitch; jump.Instant = instantSwitch; SaveSettings(); RefreshUi(); });
@@ -123,10 +125,14 @@ class GlideApp : ApplicationContext
                 new MenuItem("Swipe distance", miSens),
                 miInvert,
                 miDown,
+                new MenuItem("-"),
+                miFullscreen,
+                exclusions.BuildGestureMenu(),
             }),
             new MenuItem("Desktops", new[]
             {
                 miSpaces,
+                exclusions.BuildSpaceMenu(),
                 miInstant,
                 miTaskbarAll,
                 jump.BuildMenu(),
@@ -156,7 +162,7 @@ class GlideApp : ApplicationContext
         };
         RefreshUi();
 
-        spaces = new SpaceManager(maximizedSpaces);
+        spaces = new SpaceManager(maximizedSpaces, exclusions);
 
         hookProc = HookCallback;
         StartInputThread();
@@ -199,7 +205,7 @@ class GlideApp : ApplicationContext
             }));
         }
         catch { }
-        spaces.Dispose(); // put every window back on its own desktop
+        spaces.Dispose(); // spaces are kept; the next start picks them up again
         jump.Dispose();
         tray.Visible = false;
         tray.Dispose();
@@ -220,6 +226,7 @@ class GlideApp : ApplicationContext
         {
             case Native.WM_MBUTTONDOWN:
                 if (!enabled) break;
+                if (exclusions.GesturesBlocked()) break; // full-screen game or excluded app: a normal middle button
                 pressed = true;
                 gestureFired = false;
                 axis = Axis.None;
@@ -354,6 +361,7 @@ class GlideApp : ApplicationContext
         miDown.Checked = downShowsDesktop;
         miSpaces.Checked = maximizedSpaces;
         miInstant.Checked = instantSwitch;
+        miFullscreen.Checked = exclusions.PauseInFullscreen;
         miSens[0].Checked = threshold == 40;
         miSens[1].Checked = threshold == 80;
         miSens[2].Checked = threshold == 140;

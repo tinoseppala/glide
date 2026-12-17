@@ -23,9 +23,12 @@ Hold the middle mouse button and drag:
 | Click             | A normal middle click                  |
 
 You can invert the drag direction if you'd like.
+
+While a full-screen game or video is in front, the middle button works normally in it, since many games use middle-drag for the camera. You can also turn gestures off for chosen apps (tray menu → Mouse gestures → Turn off for apps). Hot corners stay off in those apps too.
 ### Maximized apps get their own space
 - Like full-screen apps on macOS, Glide creates a new desktop at the far right, names it after the app, and slides over to it
 - Restore, minimize or close the window: it goes back to the desktop it came from, at its old size and position, and the extra desktop is removed
+- Apps you'd rather keep on your current desktop can be left out (tray menu → Desktops → Never for apps)
 ### Hot corners
 Push the cursor into a screen corner to trigger:
 - Task View
@@ -59,7 +62,7 @@ build.cmd
 - **Windows 11 24H2 or newer.** Keep in mind a Windows update could break the features that create and move desktops (own spaces for maximized apps, Ctrl+1–9, instant switching). Swiping between desktops uses a standard Windows shortcut and is not affected.
 - **Desktops cover all monitors.** Unlike macOS, a Windows desktop always covers all screens, so maximizing a window on one monitor gives it a desktop where the other monitors are empty
 - **Windows that open already maximized stay where they are.** Moving a window while it's still opening can crash Explorer, so only windows you maximize yourself get their own space
-- **Middle-button hold and drag in apps.** Glide uses middle-drag, so browser autoscroll (hold middle and move) and middle-drag camera controls in some games won't work while Glide is running. Pause it from the tray when needed
+- **Middle-button hold and drag in apps.** Glide uses middle-drag, so browser autoscroll (hold middle and move) and middle-drag camera controls in some games won't work over apps where Glide's gestures are on. Turn gestures off for those apps from the tray, or pause Glide by double-clicking the tray icon
 - **Apps running as administrator** can't be controlled by a normal app. Run Glide as administrator if you need gestures over those windows
 ## Uninstall
 

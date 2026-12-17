@@ -34,9 +34,11 @@ class HotCorners
     Corner pending = Corner.None;
     Corner spent = Corner.None;   // corner that already fired, waiting for the cursor to leave
     Native.POINT spentAt;
+    readonly Exclusions exclusions;
 
-    public HotCorners()
+    public HotCorners(Exclusions exclusions)
     {
+        this.exclusions = exclusions;
         using (var k = Registry.CurrentUser.OpenSubKey(RegKey))
             if (k != null)
                 for (int i = 0; i < 4; i++)
@@ -125,7 +127,8 @@ class HotCorners
         pending = Corner.None;
         // Not while dragging (window snapping uses corners too) or while a full-screen app/game is in front.
         if (Native.GetAsyncKeyState(0x01) < 0 || Native.GetAsyncKeyState(0x02) < 0) return;
-        if (ForegroundIsFullscreen()) return;
+        IntPtr fg = Native.GetForegroundWindow();
+        if (fg != IntPtr.Zero && (AppInfo.IsFullscreen(fg) || exclusions.HotCornersBlocked(fg))) return;
         spent = c;
         spentAt = pt;
         Run(actions[(int)c]);
@@ -165,27 +168,6 @@ class HotCorners
         return top ? (left ? Corner.TopLeft : Corner.TopRight) : (left ? Corner.BottomLeft : Corner.BottomRight);
     }
 
-    static bool ForegroundIsFullscreen()
-    {
-        IntPtr fg = Native.GetForegroundWindow();
-        if (fg == IntPtr.Zero) return false;
-        var cls = new StringBuilder(64);
-        Native.GetClassName(fg, cls, cls.Capacity);
-        string c = cls.ToString();
-        if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd") return false;
-        // Windows' own full-screen views (Task View, etc.) belong to Explorer. Letting the corner
-        // fire there is what makes it a toggle: the same corner closes Task View again.
-        uint pid;
-        Native.GetWindowThreadProcessId(fg, out pid);
-        try { if (System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return false; }
-        catch { }
-        Native.RECT wr;
-        if (!Native.GetWindowRect(fg, out wr)) return false;
-        var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf(typeof(Native.MONITORINFO)) };
-        if (!Native.GetMonitorInfo(Native.MonitorFromWindow(fg, 2), ref mi)) return false;
-        var m = mi.rcMonitor;
-        return wr.Left <= m.Left && wr.Top <= m.Top && wr.Right >= m.Right && wr.Bottom >= m.Bottom;
-    }
 }
 
 /// Ctrl+1..9 (or Ctrl+Shift+1..9) jumps straight to desktop N. Numbers with no desktop pass
