@@ -172,6 +172,8 @@ class HotCorners
 
 /// Ctrl+1..9 (or Ctrl+Shift+1..9) jumps straight to desktop N. Numbers with no desktop pass
 /// through to the app, so e.g. Ctrl+9 still works in a browser if you have fewer desktops.
+/// While a full-screen game or video (or an app with gestures turned off) is in front, the keys
+/// always go to the app, since games often bind Ctrl+number.
 class DesktopJump : IDisposable
 {
     public enum Mode { Off = 0, Ctrl = 1, CtrlShift = 2 }
@@ -181,14 +183,17 @@ class DesktopJump : IDisposable
     readonly Native.LowLevelKeyboardProc proc;
     IntPtr hook;
     readonly Control invoker;
+    readonly Exclusions exclusions;
     readonly HashSet<uint> swallowed = new HashSet<uint>(); // number keys whose key-up we must eat too
     readonly MenuItem[] items = new MenuItem[3];
     Mode mode = Mode.Ctrl;
     public bool Instant; // switch without the slide animation
+    public volatile bool Paused; // Glide is turned off: every key goes to the app
 
-    public DesktopJump(Control invoker)
+    public DesktopJump(Control invoker, Exclusions exclusions)
     {
         this.invoker = invoker;
+        this.exclusions = exclusions;
         using (var k = Registry.CurrentUser.OpenSubKey(RegKey))
             if (k != null) mode = (Mode)(int)k.GetValue("DesktopJump", (int)Mode.Ctrl);
         proc = Callback;
@@ -243,7 +248,7 @@ class DesktopJump : IDisposable
             {
                 if (up && swallowed.Remove(k.vkCode)) return (IntPtr)1;
                 if (down && swallowed.Contains(k.vkCode)) return (IntPtr)1; // auto-repeat
-                if (down && ModifiersMatch())
+                if (down && ModifiersMatch() && !exclusions.KeysBlocked(Native.GetForegroundWindow()))
                 {
                     int n = (int)k.vkCode - 0x30;
                     if (n <= VirtualDesktops.Order().Count)
@@ -260,7 +265,7 @@ class DesktopJump : IDisposable
 
     bool ModifiersMatch()
     {
-        if (mode == Mode.Off) return false;
+        if (mode == Mode.Off || Paused) return false;
         bool ctrl = Native.GetAsyncKeyState(0x11) < 0;
         bool shift = Native.GetAsyncKeyState(0x10) < 0;
         bool alt = Native.GetAsyncKeyState(0x12) < 0;   // also excludes AltGr (= Ctrl+Alt), so @ { [ ] still type

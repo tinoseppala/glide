@@ -111,7 +111,7 @@ class GlideApp : ApplicationContext
 
         miFullscreen = new MenuItem("Pause in full-screen games and videos", delegate { exclusions.SetPauseInFullscreen(!exclusions.PauseInFullscreen); RefreshUi(); });
         hotCorners = new HotCorners(exclusions);
-        jump = new DesktopJump(invoker);
+        jump = new DesktopJump(invoker, exclusions);
         jump.Instant = instantSwitch;
         miInstant = new MenuItem("Instant switching (no slide animation)", delegate { instantSwitch = !instantSwitch; jump.Instant = instantSwitch; SaveSettings(); RefreshUi(); });
 
@@ -370,6 +370,7 @@ class GlideApp : ApplicationContext
         tray.Icon = enabled ? iconOn : iconOff;
         tray.Text = enabled ? "Glide" : "Glide (paused)";
         if (!enabled) pressed = false;
+        jump.Paused = !enabled;
     }
 
     void LoadSettings()

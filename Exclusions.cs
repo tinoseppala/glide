@@ -2,7 +2,7 @@
 //
 //   Pause in full-screen apps -> while a full-screen game or video is in front, the middle button
 //                                works as usual in it (many game cameras use middle-drag).
-//   Gestures off for apps     -> no gestures or hot corners while one of these apps is in front.
+//   Gestures off for apps     -> no gestures, hot corners or Ctrl+1..9 while one of these apps is in front.
 //   No own desktop for apps   -> these apps stay where they are when maximized.
 //
 // Apps are matched by process name (e.g. "chrome"), stored in the registry.
@@ -65,6 +65,13 @@ class Exclusions
 
     /// Hot corners stay off in the same apps as gestures (full-screen apps are handled separately).
     public bool HotCornersBlocked(IntPtr fg) { return IsListed(noGestures, fg); }
+
+    /// Ctrl+1..9 is left to the app in full-screen games/videos and in apps with gestures turned off.
+    public bool KeysBlocked(IntPtr fg)
+    {
+        if (fg == IntPtr.Zero) return false;
+        return AppInfo.IsFullscreen(fg) || IsListed(noGestures, fg);
+    }
 
     public bool SpacesBlocked(IntPtr hwnd) { return IsListed(noSpaces, hwnd); }
 

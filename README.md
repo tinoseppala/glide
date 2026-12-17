@@ -24,7 +24,7 @@ Hold the middle mouse button and drag:
 
 You can invert the drag direction if you'd like.
 
-While a full-screen game or video is in front, the middle button works normally in it, since many games use middle-drag for the camera. You can also turn gestures off for chosen apps (tray menu → Mouse gestures → Turn off for apps). Hot corners stay off in those apps too.
+While a full-screen game or video is in front, the middle button works normally in it, since many games use middle-drag for the camera. You can also turn gestures off for chosen apps (tray menu → Mouse gestures → Turn off for apps). Hot corners and Ctrl+1–9 stay off in those apps too.
 ### Maximized apps get their own space
 - Like full-screen apps on macOS, Glide creates a new desktop at the far right, names it after the app, and slides over to it
 - Restore, minimize or close the window: it goes back to the desktop it came from, at its old size and position, and the extra desktop is removed
@@ -42,7 +42,7 @@ Push the cursor into a screen corner to trigger:
 
 Each corner can be set separately. Corners don't fire while you're dragging something or while a full-screen game or video is in front.
 ### Jump to a desktop
-**Ctrl+1 … Ctrl+9** jumps straight to that desktop. If there's no desktop with that number, the keys go to the app as usual. Can be switched to Ctrl+Shift+1–9 or turned off, if you'd rather keep Ctrl+number for browser tabs.
+**Ctrl+1 … Ctrl+9** jumps straight to that desktop. If there's no desktop with that number, the keys go to the app as usual. Can be switched to Ctrl+Shift+1–9 or turned off, if you'd rather keep Ctrl+number for browser tabs. While a full-screen game or video is in front, or an app you turned gestures off for, Ctrl+number always goes to the app.
 ### Taskbar across desktops
 Tray menu → Desktops → **Taskbar shows apps from all desktops**. Clicking an app on the taskbar then jumps to the desktop its window is on, instead of opening a new window on the current one. This is the same as Windows' own setting under Settings → System → Multitasking → Desktops.
 ## Install
